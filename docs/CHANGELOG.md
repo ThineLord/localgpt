@@ -4,6 +4,8 @@ Released versions follow [the version policy](versioning.md). `VERSION.txt` is t
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
 ### Fixed
 
 - New chats follow the selected model immediately and use an available default when the previous preference disappears. Saved drafts flag unavailable models and keep unsent text. Regenerate checks the original model before clearing an existing answer.
