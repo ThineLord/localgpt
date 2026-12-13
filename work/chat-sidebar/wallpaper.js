@@ -1,4 +1,4 @@
-/* Programmatic micro-cube wallpaper. No image or font fetches. */
+/* Procedural wallpapers. No image or font fetches. */
 (() => {
   "use strict";
   const KEY = "qwen-studio-wallpaper";
@@ -31,13 +31,15 @@
     n = Math.imul(n ^ (n >>> 16), 0xc2b2ae35);
     return (n ^ (n >>> 16)) >>> 0;
   }
-  function cellSize(width, height) {
+  function cellSize(width, height, compact) {
     // Keep the relief fine on a laptop, and bound the scene size on larger displays.
-    return Math.max(4, Math.ceil(Math.sqrt(width * height / 58000)));
+    return Math.max(compact ? 3 : 4, Math.ceil(Math.sqrt(width * height / 58000)));
   }
-  function metrics(cell) {
+  function cubePattern(cell, strength) {
     // One diamond cap and two shaded faces, sampled at pixel centers.
-    const relief = new Float32Array(cell * cell);
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = cell;
+    const face = tile.getContext("2d");
     for (let y = 0; y < cell; y++) {
       for (let x = 0; x < cell; x++) {
         const u = (x + 0.5) / cell - 0.5;
@@ -47,20 +49,46 @@
         if (v >= bevel && v < 1 - bevel) {
           light = v < 0.52 - bevel ? 1.13 : u < 0 ? 0.99 : 0.87;
         }
-        relief[y * cell + x] = light;
+        const shade = Math.round(128 * (1 + (light - 1) * strength));
+        face.fillStyle = `rgb(${shade} ${shade} ${shade})`;
+        face.fillRect(x, y, 1, 1);
       }
     }
-    return { cell, relief };
+    return ctx.createPattern(tile, "repeat");
   }
-  function graphite(u, v, col, row) {
-    // Sweeping terraces of graphite. Curved crests catch the light on one edge.
-    const bend = v + 0.17 * Math.sin(4.2 * u + 0.7) - 0.23 * u;
-    const phase = 30 * bend + 1.4 * Math.sin(6.3 * u - 2 * v);
-    const crest = (1 + Math.cos(phase)) / 2;
-    const grain = hash(col, row) % 9 - 4;
-    const g = 129 + 48 * Math.cos(5 * bend) + 48 * crest ** 5
-      - 52 * Math.max(0, Math.sin(phase)) ** 4 + grain;
-    return [g, g, g];
+  function graphite(cols, rows, image) {
+    // Move the crests of the terraces, leaving the fine grain in place.
+    // Cache one full relief profile, including its narrow cast shadow.
+    const relief = new Float32Array(512);
+    const cycle = relief.length / (2 * Math.PI);
+    for (let i = 0; i < relief.length; i++) {
+      const phase = i / cycle;
+      const crest = (1 + Math.cos(phase)) / 2;
+      relief[i] = 48 * crest ** 5 - 52 * Math.max(0, Math.sin(phase)) ** 4;
+    }
+    const tone = new Float32Array(cols * rows);
+    const ridge = new Float32Array(cols * rows);
+    const sweep = new Float32Array(cols * rows);
+    for (let i = 0; i < tone.length; i++) {
+      const col = i % cols, row = Math.floor(i / cols);
+      const u = (col + .5) / cols, v = (row + .5) / rows;
+      const bend = v + .17 * Math.sin(4.2 * u + .7) - .23 * u;
+      tone[i] = 129 + 48 * Math.cos(5 * bend) + hash(col, row) % 9 - 4;
+      ridge[i] = cycle * (30 * bend + 1.4 * Math.sin(6.3 * u - 2 * v));
+      sweep[i] = 10 * u + 6 * bend;
+    }
+    const data = image.data;
+    return (grid, time) => {
+      const t = time / 1400, rise = Math.min(time / 950, 1);
+      for (let i = 0; i < tone.length; i++) {
+        const lift = 72 * Math.sin(sweep[i] - t) + 32 * Math.sin(.6 * sweep[i] + .5 * t);
+        const shade = relief[Math.round(ridge[i] + rise * lift) & 511];
+        const j = i * 4;
+        data[j] = data[j + 1] = data[j + 2] = tone[i] + shade;
+        data[j + 3] = 255;
+      }
+      grid.putImageData(image, 0, 0);
+    };
   }
   function mix(a, b, t) {
     const k = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -87,7 +115,11 @@
     }
     const wind = y + 0.083 * Math.sin(8 * x) + 0.04 * Math.sin(17 * x + y);
     const stroke = (1 + Math.cos(117 * wind + 0.48 * Math.sin(49 * x))) / 2;
-    const broken = (1 + Math.cos(64 * x + 7 * Math.sin(70 * wind))) / 2;
+    // The horizontal coordinate is already twisted into both vortices.
+    // Advancing the pigment along it follows the tangent of each stroke.
+    let phase = 64 * x + 7 * Math.sin(70 * wind);
+    const broken = (1 + Math.cos(phase)) / 2;
+    let strength = stroke ** 2 * (31 + 25 * stroke ** 4);
     let color = mix(navy, blue, 0.5 + 0.5 * Math.cos(37 * wind));
     color = mix(color, cyan, stroke ** 2 * (0.28 + 0.66 * broken));
     color = mix(color, cream, stroke ** 6 * broken * (0.26 + 0.24 * Math.cos(23 * wind)));
@@ -103,9 +135,16 @@
       color = mix(color, gold, Math.exp(-1.6 * r * r) * (0.42 + 0.58 * ring));
       color = mix(color, yellow, Math.max(0, 1 - r * 2.2));
       color = mix(color, cream, Math.max(0, 1 - r * 7));
+      if (r < 1.35) {
+        // Negative weights mark warm highlights. Each star brightens from
+        // the centre out, out of phase with its neighbours.
+        phase = 5 * r + 47 * sx + .3 * Math.sin(4 * theta);
+        strength = -32 * (1 - r / 1.35) * (.6 + .4 * ring);
+      }
     }
     const ridge = 0.7 + 0.043 * Math.sin(11 * u) + 0.023 * Math.sin(29 * u + 1);
     if (v > ridge) {
+      strength = 0;
       const layer = Math.sin((v - ridge) * 97 + 2 * Math.cos(15 * u));
       color = mix([23, 44, 80], [53, 101, 125], 0.48 + 0.45 * layer);
     }
@@ -115,7 +154,10 @@
       color = v < street + 0.023 ? [31,45,66] : [58,73,91];
       if (roofX < 0.12 && v > street + 0.039 && v < street + 0.047) color = gold;
     }
-    if (Math.abs(u - 0.65) < Math.min(0.007, (v - 0.68) * 0.06) && v < 0.88) color = [24,39,61];
+    if (Math.abs(u - 0.65) < Math.min(0.007, (v - 0.68) * 0.06) && v < 0.88) {
+      strength = 0;
+      color = [24,39,61];
+    }
     // Asymmetric cypress silhouettes reach up from the foreground.
     for (const [root, tip, breadth] of [[0.33, 0.18, 0.046], [0.304, 0.48, 0.034], [0.36, 0.57, 0.026]]) {
       if (v < tip) continue;
@@ -123,65 +165,45 @@
       const axis = root + 0.012 * Math.sin(10 * h) + 0.004 * Math.sin(35 * h);
       const edge = breadth * h ** 0.81 * (0.85 + 0.15 * Math.sin(42 * h));
       if (Math.abs(u - axis) < edge) {
+        strength = 0;
         color = mix([14,30,43], [44,73,68], 0.45 + 0.4 * Math.sin(460 * (u - axis) + 16 * h));
       }
     }
-    return clampRgb(color);
+    return { color: clampRgb(color), phase, strength };
   }
-  function lilies(u, v) {
-    const rip = Math.sin(v * 48 + Math.sin(u * 10) * 1.4);
-    const rip2 = Math.sin(u * 16 + v * 5);
-    let color = mix([28, 78, 74], [64, 122, 104], 0.5 + 0.5 * rip);
-    color = mix(color, [168, 196, 176], Math.max(0, rip2) * 0.22);
-    if (v < 0.22 && (u < 0.2 || u > 0.82)) {
-      const edge = u < 0.5 ? u : 1 - u;
-      if (edge < 0.16 && Math.abs(Math.sin(u * 40 + v * 8)) > 0.2) color = mix(color, [16, 48, 32], 0.75 * (1 - v / 0.22));
+  function createCubeArt(cols, rows, name) {
+    const image = new ImageData(cols, rows);
+    if (name === "graphite") return graphite(cols, rows, image);
+
+    // Cache the still painting and both motion masks. The sky moves while
+    // the hills, village and cypresses retain their original pixels.
+    const phase = new Float32Array(cols * rows);
+    const strength = new Float32Array(cols * rows);
+    const data = image.data;
+    for (let i = 0; i < phase.length; i++) {
+      const pixel = starry((i % cols + .5) / cols, (Math.floor(i / cols) + .5) / rows);
+      phase[i] = pixel.phase;
+      strength[i] = pixel.strength;
+      data.set(pixel.color, 4 * i);
+      data[4 * i + 3] = 255;
     }
-    for (const [px, py, rx, ry] of [
-      [0.32, 0.42, 0.11, 0.045], [0.48, 0.5, 0.13, 0.05], [0.62, 0.4, 0.1, 0.04],
-      [0.4, 0.62, 0.12, 0.046], [0.7, 0.6, 0.09, 0.038], [0.22, 0.58, 0.08, 0.034], [0.55, 0.72, 0.1, 0.04],
-    ]) {
-      const ellipse = ((u - px) / rx) ** 2 + ((v - py) / ry) ** 2;
-      if (ellipse < 1) {
-        color = mix(ellipse > 0.72 ? [18, 70, 40] : [36, 110, 62], [120, 168, 90], ellipse < 0.45 ? 0.55 : 0.2);
-        if (Math.abs(Math.atan2(v - py, u - px) - 0.8) < 0.25 && ellipse > 0.2) color = mix(color, [64, 122, 104], 0.7);
+    const still = data.slice();
+    return (grid, time) => {
+      const breeze = time / 910, glow = time / 780;
+      const rise = Math.min(time / 950, 1);
+      for (let i = 0; i < phase.length; i++) {
+        if (strength[i] === 0) continue;
+        const star = strength[i] < 0;
+        const light = star ? -Math.cos(phase[i] - glow) :
+          Math.cos(phase[i] - breeze) - Math.cos(phase[i]);
+        const shift = strength[i] * light * rise;
+        const j = 4 * i;
+        data[j] = still[j] + shift * (star ? 1.25 : .82);
+        data[j + 1] = still[j + 1] + shift;
+        data[j + 2] = still[j + 2] + shift * (star ? .2 : .64);
       }
-    }
-    for (const [fx, fy] of [[0.34, 0.4], [0.5, 0.48], [0.63, 0.38], [0.42, 0.6], [0.24, 0.55], [0.58, 0.7]]) {
-      for (let petal = 0; petal < 6; petal++) {
-        const angle = petal / 6 * Math.PI * 2 + fx;
-        const dx = u - (fx + Math.cos(angle) * 0.02);
-        const dy = v - (fy + Math.sin(angle) * 0.012);
-        if (dx * dx / 0.00035 + dy * dy / 0.00018 < 1) color = mix(color, petal % 2 ? [214, 132, 154] : [244, 236, 228], 0.9);
-      }
-      if ((u - fx) ** 2 / 0.00012 + (v - fy) ** 2 / 0.00006 < 1) color = [232, 186, 84];
-      const reflection = v - (fy + 0.08);
-      if (reflection > 0 && reflection < 0.12 && Math.abs(u - fx) < 0.03) {
-        color = mix(color, [214, 132, 154], 0.35 * (1 - reflection / 0.12) * (1 - Math.abs(u - fx) / 0.03));
-      }
-    }
-    const reflectionStroke = Math.sin(185 * v + 2 * Math.sin(18 * u) + 0.8 * Math.sin(47 * u));
-    const fleck = Math.max(0, reflectionStroke) ** 5 * (0.5 + 0.5 * Math.sin(63 * u + 20 * v));
-    color = mix(color, [185, 185, 199], fleck * 0.42);
-    return clampRgb(color);
-  }
-  function sample(name, u, v, col, row) {
-    if (name === "graphite") return graphite(u, v, col, row);
-    if (name === "starry") return starry(u, v);
-    if (name === "lilies") return lilies(u, v);
-    return [0, 0, 0];
-  }
-  function stamp(data, width, height, x, y, rgb, { cell, relief }) {
-    for (let dy = 0; dy < Math.min(cell, height - y); dy++) {
-      let i = ((y + dy) * width + x) * 4;
-      for (let dx = 0; dx < Math.min(cell, width - x); dx++, i += 4) {
-        const light = relief[dy * cell + dx];
-        data[i] = rgb[0] * light;
-        data[i + 1] = rgb[1] * light;
-        data[i + 2] = rgb[2] * light;
-        data[i + 3] = 255;
-      }
-    }
+      grid.putImageData(image, 0, 0);
+    };
   }
   function readStyle() {
     try {
@@ -217,7 +239,7 @@
     syncMotion();
     if (style === "off") return;
     if (motionMode() === "running") start();
-    else halt(motionMode() !== "hidden");
+    else halt();
   }
   function publish() {
     if (!field) return;
@@ -228,56 +250,36 @@
     field.dataset.elapsed = String(Math.round(elapsed));
     document.documentElement.dataset.wallpaperMotion = mode;
   }
-  function paintSettled() {
-    if (!ctx || !scene) return;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(scene.base, 0, 0);
-  }
+  // One scene pixel per cube. Scale the grid by whole cells and shade its
+  // faces with a shared texture, keeping the animated work on a small canvas.
   function paintFrame() {
     if (!ctx || !scene) return;
-    paintSettled();
-    const { base, cols, rows, box } = scene;
-    const cell = box.cell;
-    // Small groups rise in sequence. Copy the already shaded faces from the
-    // cached painting so animation work depends on the pulses, not canvas area.
-    ctx.fillStyle = "rgba(0,0,0,.21)";
-    for (let p = 0; p < 96; p++) {
-      const seed = hash(p, 13);
-      const cycle = elapsed / (3600 + seed % 3400) + (seed % 997) / 997;
-      const t = cycle % 1;
-      if (t > 0.32) continue;
-      const location = hash(p, Math.floor(cycle));
-      const x = (location % cols) * cell;
-      const y = (hash(location % 8191, p) % rows) * cell;
-      for (let k = 0; k < 5; k++) {
-        const pulse = (t - k * 0.018) / 0.22;
-        if (pulse <= 0 || pulse >= 1) continue;
-        const dx = x + (k % 3) * cell;
-        const dy = y + Math.floor(k / 3) * cell;
-        if (dx + cell > base.width || dy + cell > base.height) continue;
-        const lift = Math.sin(pulse * Math.PI) ** 2 * cell * 0.6;
-        ctx.fillRect(dx, dy, cell, cell);
-        ctx.drawImage(base, dx, dy, cell, cell, dx, dy - lift, cell, cell);
-      }
-    }
+    const { grid, render, cell, pattern } = scene;
+    render(grid, elapsed);
+    ctx.imageSmoothingEnabled = false;
+    const canvas = grid.canvas;
+    ctx.drawImage(canvas, 0, 0, canvas.width * cell, canvas.height * cell);
+    ctx.globalCompositeOperation = "overlay";
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, 0, field.width, field.height);
+    ctx.globalCompositeOperation = "source-over";
   }
-  function halt(settle) {
+  // Freeze exactly the displayed frame, without jumping back to the first.
+  function halt() {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     last = 0;
-    if (settle) paintSettled();
     publish();
   }
   function loop(now) {
-    if (motionMode() !== "running") {
-      raf = 0;
-      last = 0;
-      if (motionMode() !== "hidden") paintSettled();
-      publish();
+    if (motionMode() !== "running") return halt();
+    // Keep the stepped animation at about 12 frames/s on fast displays.
+    if (last && now - last < 80) {
+      raf = requestAnimationFrame(loop);
       return;
     }
     if (!last) last = now;
-    const delta = Math.min(34, now - last);
+    const delta = Math.min(160, now - last);
     last = now;
     elapsed += delta;
     raf = requestAnimationFrame(loop);
@@ -290,26 +292,15 @@
     last = 0;
     raf = requestAnimationFrame(loop);
   }
-  function buildScene(width, height, name) {
-    const box = metrics(cellSize(width, height));
-    const cols = Math.ceil(width / box.cell);
-    const rows = Math.ceil(height / box.cell);
-    const base = document.createElement("canvas");
-    base.width = width;
-    base.height = height;
-    const baseCtx = base.getContext("2d", { alpha: false });
-    const image = baseCtx.createImageData(width, height);
-    const data = image.data;
-    for (let row = 0; row < rows; row++) {
-      const v = (row * box.cell + box.cell / 2) / height;
-      for (let col = 0; col < cols; col++) {
-        const u = (col * box.cell + box.cell / 2) / width;
-        const rgb = sample(name, u, v, col, row);
-        stamp(data, width, height, col * box.cell, row * box.cell, rgb, box);
-      }
-    }
-    baseCtx.putImageData(image, 0, 0);
-    return { base, cols, rows, box, style: name };
+  function buildScene(width, height, name, dark, compact) {
+    const pond = name === "lilies";
+    const cell = cellSize(width, height, compact);
+    const canvas = document.createElement("canvas");
+    const cols = canvas.width = Math.ceil(width / cell);
+    const rows = canvas.height = Math.ceil(height / cell);
+    const grid = canvas.getContext("2d", { alpha: false });
+    const render = pond ? createPond(cols, rows, dark, compact) : createCubeArt(cols, rows, name);
+    return { grid, render, cell, pattern: cubePattern(cell, pond ? .55 : 1), style: name, dark, compact };
   }
   function ensureField() {
     if (field && field.isConnected) return field;
@@ -317,11 +308,13 @@
     field.id = "wallpaperField";
     field.setAttribute("aria-hidden", "true");
     document.body.prepend(field);
+    sizeObserver.observe(field);
     ctx = field.getContext("2d", { alpha: false });
     return field;
   }
   function clearField() {
-    halt(false);
+    halt();
+    sizeObserver.disconnect();
     field?.remove();
     field = null;
     ctx = null;
@@ -332,20 +325,19 @@
   function rebuild() {
     if (style === "off") return;
     ensureField();
-    const width = field.clientWidth || window.innerWidth;
-    const height = field.clientHeight || window.innerHeight;
+    const width = field.clientWidth, height = field.clientHeight;
+    const pond = style === "lilies";
+    const dark = pond && document.documentElement.dataset.theme === "dark";
+    const compact = pond && matchMedia("(max-width: 760px)").matches;
     if (width < 2 || height < 2) return;
-    if (field.width !== width || field.height !== height || !scene || scene.style !== style) {
+    if (field.width !== width || field.height !== height || !scene || scene.style !== style ||
+        scene.dark !== dark || scene.compact !== compact) {
       field.width = width;
       field.height = height;
-      scene = buildScene(width, height, style);
-    }
-    const mode = motionMode();
-    if (mode === "running") {
+      scene = buildScene(width, height, style, dark, compact);
       paintFrame();
-      start();
-    } else if (mode === "hidden") paintFrame();
-    else paintSettled();
+    }
+    start();
     publish();
   }
   function pressButtons() {
@@ -355,6 +347,7 @@
     }
   }
   function applyStyle(next, persist) {
+    if (style !== next) elapsed = 0;
     style = STYLES.includes(next) ? next : "off";
     if (persist) {
       try { localStorage.setItem(KEY, style); } catch {}
@@ -363,8 +356,6 @@
     if (style === "off") clearField();
     else {
       document.documentElement.dataset.wallpaper = style;
-      ensureField();
-      scene = null;
       rebuild();
     }
     syncMotion();
@@ -382,14 +373,20 @@
   document.addEventListener("visibilitychange", () => {
     if (style === "off") return;
     if (motionMode() === "running") start();
-    else halt(false);
+    else halt();
   });
   addEventListener("hanzlanguage", syncMotion);
   let resizeTimer = 0;
-  addEventListener("resize", () => {
+  function scheduleRebuild() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(rebuild, 80);
-  }, { passive: true });
+  }
+  addEventListener("resize", scheduleRebuild, { passive: true });
+  const sizeObserver = new ResizeObserver(scheduleRebuild);
+  const themeObserver = new MutationObserver(() => {
+    if (style === "lilies") rebuild();
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   addEventListener("storage", (event) => {
     if (event.key === KEY || event.key === null) applyStyle(event.key === null ? readStyle() : event.newValue, false);
     if (event.key === PAUSE_KEY || event.key === null) {

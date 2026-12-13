@@ -1,4 +1,4 @@
-// Appearance wallpaper: default off, bilingual picker, programmed cube styles,
+// Appearance wallpaper: default off, bilingual picker, procedural scenes,
 // persistence, stacking, hidden-tab pause and reduced motion.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,12 +40,14 @@ module.exports = async (page) => {
     const canvas = document.getElementById("wallpaperField");
     if (!canvas) return null;
     const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0, foreground = 0;
     let cool = 0, warm = 0, green = 0, pink = 0, dark = 0, light = 0, mid = 0, chroma = 0, n = 0, hash = 0;
     for (let i = 0; i < data.length; i += 16) {
       const r = data[i], g = data[i + 1], b = data[i + 2];
       n += 1;
       chroma = Math.max(chroma, Math.abs(r - g) + Math.abs(g - b));
       const y = (r + g + b) / 3;
+      sum += y;
       if (y < 42) dark += 1;
       else if (y > 210) light += 1;
       else if (y > 90 && y < 175) mid += 1;
@@ -53,7 +55,9 @@ module.exports = async (page) => {
       if (r > 185 && g > 145 && b < 170 && r > b + 35) warm += 1;
       if (g > r + 18 && g > 75 && g + 8 >= b) green += 1;
       if (r > 165 && r > g + 12 && b > 95 && r > b) pink += 1;
-      hash = (hash + r * 3 + g * 5 + b * 7) >>> 0;
+      const sample = r * 3 + g * 5 + b * 7;
+      hash = (hash + sample) >>> 0;
+      if (i >= data.length * .8) foreground = (foreground + sample) >>> 0;
     }
     const wall = getComputedStyle(canvas);
     return {
@@ -62,6 +66,7 @@ module.exports = async (page) => {
       frames: Number(canvas.dataset.frames || 0),
       elapsed: Number(canvas.dataset.elapsed || 0),
       n, cool, warm, green, pink, dark, light, mid, chroma, hash,
+      brightness: sum / n, foreground,
       z: wall.zIndex,
       pe: wall.pointerEvents,
       sideZ: getComputedStyle(document.querySelector(".sidebar")).zIndex,
@@ -122,7 +127,7 @@ module.exports = async (page) => {
   const moving = await stats();
   await page.waitForTimeout(450);
   const moved = await stats();
-  check(moved.frames > moving.frames && moved.elapsed > moving.elapsed + 120, "graphite did not animate " + JSON.stringify({ moving, moved }));
+  check(moved.frames > moving.frames && moved.elapsed > moving.elapsed + 120 && moved.hash !== moving.hash, "graphite did not animate " + JSON.stringify({ moving, moved }));
 
   await openAppearance();
   await page.locator("#wallpaperMotion").click();
@@ -130,7 +135,7 @@ module.exports = async (page) => {
   const pausedAt = await stats();
   await page.waitForTimeout(350);
   const pausedStill = await stats();
-  check(pausedStill.frames === pausedAt.frames && pausedStill.elapsed === pausedAt.elapsed, "pause did not hold");
+  check(pausedStill.frames === pausedAt.frames && pausedStill.elapsed === pausedAt.elapsed && pausedStill.hash === pausedAt.hash, "pause did not hold");
   check((await page.locator("#wallpaperMotion").getAttribute("aria-pressed")) === "true", "pause button not pressed");
   await page.reload();
   await page.waitForFunction(() => typeof appReady !== "undefined" && appReady);
@@ -151,6 +156,10 @@ module.exports = async (page) => {
   await page.locator("#closePreferences").click();
   await page.locator("#preferencesDialog").waitFor({ state: "hidden" });
   await shot("starry-dark.png");
+  await page.waitForTimeout(450);
+  const skyLater = await stats();
+  check(skyLater.frames > starry.frames && skyLater.hash !== starry.hash, "starry sky did not move");
+  check(skyLater.foreground === starry.foreground, "the village moved with the sky");
 
   await openAppearance();
   await page.locator("#themeLight").click();
@@ -181,13 +190,33 @@ module.exports = async (page) => {
   const reducedAt = await stats();
   await page.waitForTimeout(350);
   const reducedStill = await stats();
-  check(reducedStill.frames === reducedAt.frames && reducedStill.style === "lilies", "reduced motion still animates " + JSON.stringify({ reducedAt, reducedStill }));
+  check(reducedStill.frames === reducedAt.frames && reducedStill.hash === reducedAt.hash && reducedStill.style === "lilies", "reduced motion still animates " + JSON.stringify({ reducedAt, reducedStill }));
+  // Theme switches repaint the cached scene even when animation is suspended.
+  await openAppearance();
+  await page.locator("#themeDark").click();
+  const moonlight = await stats();
+  check(moonlight.style === "lilies" && moonlight.frames === reducedAt.frames &&
+    moonlight.brightness + 20 < reducedAt.brightness, "dark pond or reduced motion lost");
+  await page.locator("#closePreferences").click();
+  await page.locator("#preferencesDialog").waitFor({ state: "hidden" });
+  await shot("lilies-dark.png");
+  await openAppearance();
+  await page.locator("#themeLight").click();
+  check((await stats()).hash === reducedAt.hash, "returning to light moved the settled scene");
+  await page.locator("#closePreferences").click();
+  await page.locator("#preferencesDialog").waitFor({ state: "hidden" });
+
+  const pondOpacity = () => page.locator("#wallpaperField").evaluate(el => Number(getComputedStyle(el).opacity));
+  const homeOpacity = await pondOpacity();
+  await page.evaluate(() => { document.getElementById("intro").hidden = true; });
+  check(await pondOpacity() < homeOpacity, "background did not fade behind a conversation");
+  await page.evaluate(() => { document.getElementById("intro").hidden = false; });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.waitForFunction(() => document.documentElement.dataset.wallpaperMotion === "running");
   const resumed = await stats();
   await page.waitForTimeout(350);
   const resumedLater = await stats();
-  check(resumedLater.frames > resumed.frames, "motion did not resume");
+  check(resumedLater.frames > resumed.frames && resumedLater.hash !== resumed.hash, "motion did not resume");
 
   const visible = await stats();
   await page.evaluate(() => {
@@ -199,7 +228,7 @@ module.exports = async (page) => {
   const held = await stats();
   await page.waitForTimeout(400);
   const heldLater = await stats();
-  check(heldLater.elapsed === held.elapsed && heldLater.frames === held.frames, "elapsed advanced while hidden");
+  check(heldLater.elapsed === held.elapsed && heldLater.frames === held.frames && heldLater.hash === held.hash, "elapsed advanced while hidden");
   check(held.elapsed + 80 >= visible.elapsed, "hide rewound the clock");
   await page.evaluate(() => {
     delete document.hidden;
@@ -251,6 +280,11 @@ module.exports = async (page) => {
     const hit = document.elementFromPoint(rect.left + 12, rect.top + 10);
     return prompt.contains(hit);
   }), "narrow prompt is not clickable");
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById("wallpaperField");
+    return canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight &&
+      Math.abs(canvas.width / canvas.height - innerWidth / innerHeight) < .01;
+  });
   await shot("narrow.png");
   await openAppearance();
   await page.locator("#wallpaperOff").click();

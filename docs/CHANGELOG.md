@@ -4,6 +4,10 @@ Released versions follow [the version policy](versioning.md). `VERSION.txt` is t
 
 ## [Unreleased]
 
+### Changed
+
+- Each pixel wallpaper has its own motion. Graphite crests rise in waves, light flows around the vortices in Starry Night, and Water Lilies moves with ripples and reflections in daylight or moonlight. Pausing holds the current frame. All three scenes recede behind conversations.
+
 ## [0.3.2] - 2026-12-13
 
 ### Fixed
