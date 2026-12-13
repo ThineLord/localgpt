@@ -121,6 +121,22 @@ class UnifiedTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.wait_done(mid))['status'], 'completed')
         self.assertEqual(len(self.payloads), 2)
 
+    async def test_model_disappears_between_retry_check_and_load(self):
+        chat = await self.create()
+        mid = await self.send_chat(chat, 'before-removal')
+        original = await self.wait_done(mid)
+        self.assertTrue(original['answer'])
+        self.catalog = []
+        with patch.object(self.lm, 'chat_catalog', return_value=[{'key':original['model']}]):
+            response = await self.client.post(f'/qwen-cn/messages/{mid}/regenerate',
+                                              json={'request_key':'racing-removal'})
+            self.assertEqual(response.status, 202)
+            failed = await self.wait_done(mid)
+        self.assertEqual(failed['status'], 'failed')
+        self.assertEqual(failed['answer'], original['answer'])
+        self.assertEqual(failed['kind'], 'chat')
+        self.assertEqual(len(self.payloads), 1)
+
     async def test_unavailable_picker_preserves_draft_and_allows_local_commands(self):
         from memory_store import MemoryStore
         self.backend.MEMORY = MemoryStore(self.backend.DB)

@@ -862,6 +862,9 @@ async function saveDraft() {
   const id = current.id,
     snapshot = draft(),
     oldBase = baseDraft;
+  // From this save onwards the draft owns its verified model, just as it
+  // would after reopening. Later edits during the PATCH still take priority.
+  draftModel = snapshot.model || null;
   saving = (async () => {
     try {
       let fresh;
@@ -2382,9 +2385,9 @@ async function sendTurn(overrides) {
   submitting = true;
   updateSendButton();
   try {
-    if (modelRefresh && $("mode").value !== "image") {
+    if ((modelRefresh || !catalogOnline) && $("mode").value !== "image") {
       const epoch = composerEpoch;
-      await modelRefresh;
+      await loadModels();
       if (epoch !== composerEpoch || input !== $("prompt").value) return;
     }
     if (!current) dirty = true;
@@ -2400,7 +2403,7 @@ async function sendTurn(overrides) {
       prompt: input,
       request_key: crypto.randomUUID(),
     };
-    if (catalogOnline && !modelCatalog.some(m => m.key === payload.model))
+    if (!modelCatalog.some(m => m.key === payload.model))
       payload.model_unavailable = true;
     const id = current.id;
     runStart = Date.now();

@@ -289,8 +289,16 @@ def local_command_reply(message):
     return command_reply(message.get('prompt') or '', outcome)
 
 
-async def run_turn(core,message,settings,owner=None):
+async def run_turn(core,message,settings,owner=None,*,previous_reply=None):
     mid=message['id'];answer='';reasoning=''
+    def partial_reply():
+        # Discovery is a snapshot. A model may disappear between the retry
+        # check and loading it. Keep the old reply until new output arrives.
+        if previous_reply and not answer and not reasoning:
+            return dict(kind='chat', answer=previous_reply['answer'], reasoning=previous_reply['reasoning'],
+                        memory_json=json.dumps(previous_reply.get('memory') or {}, ensure_ascii=False))
+        return split_reply(answer,reasoning,streaming=True)
+
     try:
         reply=local_command_reply(message)
         if reply:
@@ -325,6 +333,7 @@ async def run_turn(core,message,settings,owner=None):
                     core.STORE.update(mid,phase='理解你的请求')
                     intent,use_previous=await classify(session,identifier,message['prompt'],previous,reference)
             if intent=='image':
+                previous_reply = None
                 if not reference and use_previous:reference=last_image
                 await queue_image(core,session,message,settings,reference)
                 return
@@ -406,13 +415,13 @@ async def run_turn(core,message,settings,owner=None):
             if current['prompt_id']:
                 async with aiohttp.ClientSession() as session:
                     await core.comfy(session,'/interrupt',{'prompt_id':current['prompt_id']})
-        else:core.STORE.update(mid,status='stopped',**split_reply(answer,reasoning,streaming=True),phase='已停止',finished=time.time())
+        else:core.STORE.update(mid,status='stopped',**partial_reply(),phase='已停止',finished=time.time())
         raise
     except (aiohttp.ClientError,asyncio.TimeoutError) as error:
         if core.STORE.message(mid)['kind']=='image':return
-        core.STORE.update(mid,status='failed',error='本地模型连接中断，请检查 LM Studio 服务后重试。',**split_reply(answer,reasoning,streaming=True),finished=time.time())
+        core.STORE.update(mid,status='failed',error='本地模型连接中断，请检查 LM Studio 服务后重试。',**partial_reply(),finished=time.time())
     except Exception as error:
-        core.STORE.update(mid,status='failed',error=str(error),**split_reply(answer,reasoning,streaming=True),finished=time.time())
+        core.STORE.update(mid,status='failed',error=str(error),**partial_reply(),finished=time.time())
 
     finally:
         if owner is not None:
@@ -569,7 +578,8 @@ def install(core):
                     message,created=core.STORE.restart_answer(mid,key,owner)
                     if not created:return core.reply(message)
                     settings=message.get('settings') or {}
-                    turn=run_turn(core,message,settings,owner)
+                    previous = prior if prior['answer'] or prior['reasoning'] else None
+                    turn=run_turn(core,message,settings,owner,previous_reply=previous)
                     try:
                         task=asyncio.create_task(turn)
                     except BaseException:

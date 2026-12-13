@@ -23,9 +23,10 @@ module.exports = async page => {
   }));
   let releaseCatalog;
   const pending = new Promise(resolve => { releaseCatalog = resolve; });
+  let catalog = {online: true, default: preferred, models};
   await page.route(base + 'models', async route => {
     await pending;
-    await route.fulfill({json: {online: true, default: preferred, models}});
+    await route.fulfill({json: catalog});
   });
   await page.evaluate(() => {
     localStorage.setItem('qwen-studio-sidebar', 'open');
@@ -66,8 +67,16 @@ module.exports = async page => {
     return message.chat_id;
   }
 
+  await prompt.fill('Saved with the current default');
+  await page.waitForFunction(key => current?.draft.model === key && !saving, preferred);
+  catalog = {online:true, default:alternate, models:[models[0]]};
+  await page.evaluate(() => loadModels());
+  assert.equal(await model.inputValue(), preferred, 'refresh must not retarget a saved draft');
   await trigger.click();
+  assert.ok(await item(preferred).isDisabled());
   await item(alternate).click();
+  catalog = {online:true, default:preferred, models};
+  await page.evaluate(() => loadModels());
   assert.equal(await model.inputValue(), alternate);
   await prompt.fill('Leave this draft behind');
   await page.locator('#newChat').click();
@@ -91,5 +100,18 @@ module.exports = async page => {
   assert.ok(await retired.isDisabled());
   await item(preferred).click();
   assert.equal(await send(preferred, draft.prompt), chat.id);
-  return {delayedCatalog: true, catalogDefault: true, newChatPreference: true, savedDraftReselection: true};
+
+  // The local server can start outside the browser after an offline startup.
+  await trigger.click();
+  await item(alternate).click();
+  await page.locator('#newChat').click();
+  await page.waitForFunction(() => !creatingChat && !current);
+  catalog = {online:false, models:[]};
+  await page.reload();
+  await page.waitForFunction(() => typeof appReady !== 'undefined' && appReady &&
+    !document.getElementById('connectLM').hidden);
+  catalog = {online:true, default:preferred, models};
+  await prompt.fill('Resumed service');
+  await send(alternate, 'Resumed service');
+  return {delayedCatalog:true, catalogDefault:true, newChatPreference:true, savedDraftReselection:true, reconnected:true};
 };
