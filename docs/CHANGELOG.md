@@ -6,7 +6,7 @@ Released versions follow [the version policy](versioning.md). `VERSION.txt` is t
 
 ### Changed
 
-- Water Lilies now frames the composer with layered flowers, ripples and reflected light. The pond follows the light or dark theme and fades behind conversations. Existing wallpaper and motion preferences are preserved.
+- Each pixel wallpaper has its own motion. Graphite crests rise in waves, light flows around the vortices in Starry Night, and Water Lilies moves with ripples and reflections in daylight or moonlight. Pausing holds the current frame. All three scenes recede behind conversations.
 
 ## [0.3.2] - 2026-12-13
 

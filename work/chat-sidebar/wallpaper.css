@@ -137,17 +137,22 @@ html[data-theme="dark"]:is([data-wallpaper="starry"], [data-wallpaper="lilies"])
 html[data-wallpaper="lilies"] #wallpaperField {
   left: var(--main-inset);
   width: calc(100% - var(--main-inset));
-  image-rendering: auto;
   clip-path: var(--main-clip);
 }
-html[data-wallpaper="lilies"] body:has(#chatScroll:not([hidden]) > #intro:not([hidden])) #wallpaperField {
-  opacity: 1;
+
+/* Let the motion stand out on an empty chat and recede behind text. */
+html[data-wallpaper="graphite"] { --wallpaper-home: .5; }
+html[data-theme="dark"][data-wallpaper="graphite"] { --wallpaper-home: .38; }
+html[data-wallpaper="starry"] { --wallpaper-home: .73; }
+html[data-theme="dark"][data-wallpaper="starry"] { --wallpaper-home: .9; }
+html[data-wallpaper] body:has(#chatScroll:not([hidden]) > #intro:not([hidden])) #wallpaperField {
+  opacity: var(--wallpaper-home, 1);
 }
-html[data-wallpaper="lilies"] .composer-card {
+html[data-wallpaper] .composer-card {
   box-shadow: 0 1px 3px #04212b12, 0 8px 28px #061c322b, inset 0 1px #ffffff1f;
 }
 
-html[data-wallpaper="lilies"] :is(.save-state, .app-status, .status):not(:empty) {
+html[data-wallpaper] :is(.save-state, .app-status, .status):not(:empty) {
   opacity: 1;
   background: color-mix(in srgb, var(--canvas) 94%, transparent);
   border-radius: 6px;

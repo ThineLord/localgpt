@@ -1,272 +1,196 @@
-/* Paint the pond once. Only the glints and expanding rings move over the cached painting. */
-function paintWaterLilies(base, dark, compact) {
+/* Each coordinate is one pixel on the wallpaper's cube grid. */
+function createPond(w, h, dark, compact) {
   "use strict";
-  const c = base.getContext("2d", { alpha: false });
-  const { width: w, height: h } = base;
-  const unit = Math.min(w / (compact ? 770 : 980), h / 770);
   const tau = Math.PI * 2;
-  // A stable seed keeps the same flowers and highlights when returning from Settings.
+  const size = Math.min(w / (compact ? 155 : 232), h / 180);
+  const water = dark
+    ? ["#06162b", "#0a2336", "#0d3144", "#113e50", "#164e60", "#215e70", "#306e80", "#428593", "#69a5a9", "#99c8ba", "#d2e5cb"]
+    : ["#174355", "#215565", "#2b6e79", "#3c848c", "#54989b", "#6db1ae", "#89c6b8", "#a2d5c5", "#c8e2c9", "#f2e9c9", "#fff7de"];
   let seed = 142;
   function random() {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  function oval(g, x, y, rx, ry, fill) {
-    g.beginPath();
-    g.ellipse(x, y, rx, ry, 0, 0, tau);
-    g.fillStyle = fill;
-    g.fill();
+  function layer(width, height) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return canvas.getContext("2d");
   }
-  function glow(g, x, y, rx, ry, color) {
-    if (!rx || !ry) return;
-    g.save();
-    g.translate(x, y);
-    g.scale(rx, ry);
-    const light = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    light.addColorStop(0, color);
-    light.addColorStop(1, color.slice(0, 7) + "00");
-    g.fillStyle = light;
-    g.fillRect(-1, -1, 2, 2);
-    g.restore();
+  function dot(g, x, y, color, length = 1) {
+    g.fillStyle = color;
+    g.fillRect(Math.round(x), Math.round(y), length, 1);
   }
 
-  // Reflected sky and shadowed banks. Refract a small image rather than
-  // sampling every display pixel or reading back the live animation canvas.
-  function water() {
-    const sky = document.createElement("canvas");
-    const scale = Math.min(1, Math.sqrt(650000 / (w * h)));
-    const sw = sky.width = Math.ceil(w * scale);
-    const sh = sky.height = Math.ceil(h * scale);
-    const g = sky.getContext("2d", { willReadFrequently: true });
-    const gradient = g.createLinearGradient(0, 0, 0, sh);
-    gradient.addColorStop(0, dark ? "#162f39" : "#739b9b");
-    gradient.addColorStop(0.35, dark ? "#17434c" : "#94c6bd");
-    gradient.addColorStop(1, dark ? "#061b2a" : "#407887");
-    g.fillStyle = gradient;
-    g.fillRect(0, 0, sw, sh);
-    glow(g, sw * .43, sh * .03, sw * .41, sh * .55, dark ? "#5c85a1" : "#f5dfce");
-    glow(g, sw * .64, sh * .62, sw * .49, sh * .52, dark ? "#4269a095" : "#b7bdd7b3");
-    glow(g, sw * .66, sh * .77, sw * .22, sh * .38, dark ? "#c2a9c148" : "#f5d4ce9c");
-    glow(g, sw * .25, sh * .67, sw * .39, sh * .61, dark ? "#23897b87" : "#83baa3");
-    for (let i = 0; i < 330; i++) {
-      const u = random(), v = random();
-      const edge = Math.abs(u - .54 + .15 * Math.sin(v * 5.8));
-      const shade = edge > .07 + random() * .43;
-      const color = shade ? (dark ? "#021722a8" : "#184c5c85")
-        : (random() < .48 ? "#ffdeb91b" : "#afeffa21");
-      glow(g, sw * u, sh * v, sw * (.004 + random() * .061), sh * (.04 + random() * .3), color);
+  // Reflected trees frame a broken path of light. A few extra columns allow
+  // the rows to slide independently without wrapping the edge of the pond.
+  const lake = layer(w + 8, h);
+  for (let y = 0; y < h; y++) {
+    const v = y / h, drift = random() * 2 - 1;
+    for (let x = 0; x < w + 8; x++) {
+      const ripple = Math.sin(x * .13 + y * .74) + Math.sin(y * .31 - x * .06) + drift;
+      const u = (x - 4 + ripple * 1.6) / w;
+      const light = .42 + .17 * v - .056 * Math.sin(v * 6);
+      const sky = Math.max(0, 1 - Math.abs(u - light) * 2.55);
+      const trees = Math.sin(u * 25 + v * 3) + .5 * Math.cos(69 * u - 2 * v) + .34 * Math.sin(121 * u);
+      const dither = ((x + y) & 1) ? .18 : -.18;
+      const shade = 1.65 + sky * (7.6 - v * 4) + trees * .95 + ripple * .38 + dither;
+      dot(lake, x, y, water[Math.max(0, Math.min(10, Math.floor(shade)))]);
     }
-    glow(g, sw * .415, sh * .08, sw * .2, sh * .42, dark ? "#ffeace8f" : "#ffffede0");
-    glow(g, sw * .59, sh * .49, sw * .7, sh * .21, dark ? "#091d2a92" : "#bcdfdb64");
-    glow(g, sw * .5, sh * 1.08, sw * .9, sh * .33, dark ? "#031528f2" : "#2b545c94");
-    for (let i = 0; i < 55; i++) {
-      const x = sw * random(), y = sh * random();
-      glow(g, x, y, sw * (.03 + random() * .21), sh * (.015 + random() * .04), dark ? "#08203337" : "#3f7a7634");
-    }
-    const skyPixels = g.getImageData(0, 0, sw, sh).data;
-    const image = g.createImageData(sw, sh);
-    // Overlapping sheets of horizontal ripples break up vertical reflections.
-    let drift = 0;
-    for (let y = 0; y < sh; y++) {
-      const depth = .35 + y / sh;
-      drift = drift * .76 + (random() - .5) * 8;
-      for (let x = 0; x < sw; x++) {
-        const wave = Math.sin(y * .43 + 2 * Math.sin(x * .022 + y * .064) + 1.4 * Math.sin(x * .051 - y * .011))
-          + .6 * Math.sin(y * .91 + x * .062) + .24 * Math.sin(y * 1.7 - x * .15);
-        const dx = (drift + wave * 4 + (random() - .5) * 3) * depth * sw / 900;
-        const sx = Math.min(sw - 1, Math.max(0, Math.round(x + dx)));
-        const sy = Math.min(sh - 1, Math.max(0, Math.round(y + wave * 7 * depth)));
-        const grain = (random() - .5) * 10 + wave * 1.08;
-        const i = (y * sw + x) * 4;
-        const source = (sy * sw + sx) * 4;
-        for (let k = 0; k < 3; k++) image.data[i + k] = skyPixels[source + k] + grain;
-        image.data[i + 3] = 255;
+  }
+
+  // Pixel sprites use the same petal shapes in rose and ivory palettes.
+  const flower = [
+    "............1............",
+    ".......1...121...1.......",
+    ".......12..123..21.......",
+    "....1..123.123.221..1....",
+    "....12..123234321..21....",
+    "....122.123434321.221....",
+    ".11..123.2344432.321..11.",
+    "..122.1233456543321.221..",
+    "...1222335677765332221...",
+    "....12334678787643321....",
+    "11...233456777654332...11",
+    "..112223345565543322211..",
+    "....11223342224332211....",
+    "......1122211122211......",
+    ".........2223222.........",
+  ];
+  const rose = ["", "#ffe6de", "#ffb9c6", "#f480a0", "#cb527d", "#943f67", "#e57f39", "#ffc543", "#fff4a4"];
+  const ivory = ["", "#fff9dd", "#ffe0c4", "#f7b5a4", "#cd787e", "#984c60", "#eb8330", "#ffcc49", "#ffffaa"];
+  const greens = [
+    ["#092c38", "#10453d", "#21634b", "#40855d", "#77a464", "#b6c471"],
+    ["#0c2a3b", "#123c42", "#1c5952", "#277866", "#50a382", "#8ecc9a"],
+    ["#132d41", "#163d47", "#28585b", "#3f7671", "#6e9d83", "#a8bc84"],
+  ];
+  function pad(g, x, y, r) {
+    const colors = greens[Math.floor(random() * greens.length)];
+    const cut = random() * tau;
+    const ry = Math.max(2, Math.round(r * (.39 + random() * .16)));
+    for (let j = -ry; j <= ry; j++) {
+      for (let i = -r; i <= r; i++) {
+        const u = i / r, v = j / ry;
+        const a = Math.atan2(v, u);
+        const d = u * u + v * v;
+        if (d > 1 + .06 * Math.sin(a * 7 + cut) || (d > .02 && Math.cos(a - cut) > .973)) continue;
+        const vein = Math.cos(a * 11 + d) > .92 && d < .72;
+        const l = 2.65 - v * 1.65 - .47 * u + (vein ? .7 : 0) + random() * .65;
+        const shade = d > .8 ? (j < 0 ? 5 : 1) : Math.min(4, Math.floor(l));
+        dot(g, x + i, y + j + 1, colors[0]);
+        dot(g, x + i, y + j, colors[shade]);
       }
     }
-    g.putImageData(image, 0, 0);
-    c.drawImage(sky, 0, 0, w, h);
+  }
+  function cluster(u, v, scale, count, petals) {
+    const r = Math.max(4, Math.round(scale * size));
+    const reach = r * 3;
+    const g = layer(reach * 2 + 1, reach + 1);
+    const x = reach, y = Math.floor(reach / 2);
+    for (let i = 0; i < count; i++) {
+      const a = random() * tau, d = r * (.86 + random() * 1.4);
+      pad(g, x + d * Math.cos(a), y + .45 * d * Math.sin(a), Math.max(3, Math.round(r * (.25 + random() * .45))));
+    }
+    pad(g, x + r * .72, y - r * .18, r);
+    pad(g, x - r * .63, y + r * .14, Math.round(r * .85));
+    if (petals) {
+      const sprite = layer(25, 15);
+      flower.forEach((line, row) => {
+        for (let col = 0; col < line.length; col++) {
+          if (line[col] !== ".") dot(sprite, col, row, petals[line[col]]);
+        }
+      });
+      const radius = Math.max(4, Math.round(r * .82));
+      const height = Math.round(radius * 1.2);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(sprite.canvas, x - radius, y - height + 2, 2 * radius + 1, height);
+    }
+    return { x: Math.round(u * w), y: Math.round(v * h), r, image: g.canvas, petals, phase: random() * tau };
   }
 
-  function ring(g, x, y, r, color, start = 0, arc = tau) {
-    g.beginPath();
-    g.ellipse(x, y, r, r * .26, 0, start, start + arc);
-    g.lineWidth = Math.max(.7, unit * .8);
-    g.strokeStyle = color;
-    g.stroke();
-  }
-  function pad(x, y, r) {
-    const tone = random();
-    const green = tone < .3 ? ["#a3ab60", "#4a6c45", "#18393a"]
-      : tone < .68 ? ["#71a086", "#2f6959", "#0b3336"] : ["#759891", "#3b6261", "#142d38"];
-    glow(c, x, y + r * .09, r * 1.29, r * .55, "#000e1bdf");
-    c.save();
-    c.translate(x, y);
-    c.rotate((random() - .5) * .24);
-    c.scale(r, r * (.29 + random() * .19));
-    const notch = random() * tau;
-    const tilt = random() * tau;
-    const leaf = new Path2D();
-    leaf.moveTo(0, 0);
-    for (let i = 0; i <= 100; i++) {
-      const a = notch + (tau - .23) * i / 100;
-      const edge = 1 + .045 * Math.sin(a * 5 + tilt) + .02 * Math.cos(a * 11) + random() * .024;
-      leaf.lineTo(Math.cos(a) * edge, Math.sin(a) * edge);
-    }
-    leaf.closePath();
-    const lacquer = c.createLinearGradient(-.3, -1, .55, 1);
-    lacquer.addColorStop(0, green[0]);
-    lacquer.addColorStop(.43, green[1]);
-    lacquer.addColorStop(1, green[2]);
-    c.save();
-    c.translate(0, .085);
-    c.fillStyle = "#0b2129ac";
-    c.fill(leaf);
-    c.restore();
-    c.fillStyle = lacquer;
-    c.fill(leaf);
-    c.strokeStyle = "#ffefae54";
-    c.lineWidth = .017;
-    c.stroke(leaf);
-    c.clip(leaf);
-    for (let i = 0; i < 26; i++) {
-      const angle = i * tau / 26;
-      c.rotate(tau / 26);
-      c.beginPath();
-      c.moveTo(0, 0);
-      c.quadraticCurveTo(.5, .08, 1, Math.sin(angle) * .1);
-      c.lineWidth = .008;
-      c.strokeStyle = "#ededa124";
-      c.stroke();
-    }
-    for (let i = 0; i < 38; i++) {
-      oval(c, random() * 2 - 1, random() * 2 - 1, .08 * random(), .04, "#d6e49718");
-    }
-    glow(c, -.45, -.52, 1.2, .78, "#d0eda326");
-    if (tone > .54 && r > 30 * unit) {
-      // A few drops of dew catch the light along the veins.
-      const dx = Math.sin(tilt) * .5, dy = Math.cos(tilt) * .5;
-      oval(c, dx, dy, .049, .087, "#0a353387");
-      glow(c, dx + .01, dy + .02, .045, .06, "#edfdb5da");
-      oval(c, dx - .018, dy - .04, .014, .023, "#fffde2");
-    }
-    c.restore();
-  }
-
-  // A fan of upright back petals, a warm centre and a lower, curling front row.
-  function bloom(x, y, size, rose) {
-    for (let i = 0; i < 65; i++) {
-      const d = random();
-      c.globalAlpha = (1 - d) * .26;
-      oval(c, x + (random() - .5) * size * (1.1 + d), y + size * (.12 + d * 1.8),
-        random() * size * .38, size * .012, rose ? "#fda6ab" : "#fff1cd");
-    }
-    c.globalAlpha = 1;
-    glow(c, x, y, size * 1.5, size * .48, "#051624eb");
-    glow(c, x, y - size * .45, size * 1.64, size * 1.2, "#ffd6b738");
-    c.save();
-    c.translate(x, y);
-    c.scale(size, size * (rose ? .94 : .78));
-    c.rotate((random() - .5) * .24);
-    function petals(count, length, width, tilt, sweep) {
-      for (let i = 0; i < count; i++) {
-        const a = (i / (count - 1) - .5) * sweep + (random() - .5) * .12;
-        c.save();
-        c.rotate(a);
-        const splay = Math.sin(a);
-        c.scale(width, length * (.79 + random() * .22));
-        const tip = tilt * Math.cos(i * 7) + splay * .25;
-        c.beginPath();
-        c.moveTo(0, .05);
-        c.bezierCurveTo(-.78, -.32, -.35, -.74, tip, -1);
-        c.bezierCurveTo(.25, -.68, .81, -.28, 0, .05);
-        const petal = c.createLinearGradient(-.16, 0, .04, -.92);
-        petal.addColorStop(0, rose ? "#8a244e" : "#b45c62");
-        petal.addColorStop(.32, rose ? "#d55b83" : "#f3ab9d");
-        petal.addColorStop(.67, rose ? "#ffadbd" : "#fbe1cb");
-        petal.addColorStop(1, rose ? "#ffe2d1" : "#fffbe8");
-        c.fillStyle = petal;
-        c.fill();
-        c.clip();
-        glow(c, -.32, -.46, .63, .49, "#fffdea96");
-        c.beginPath();
-        c.moveTo(0, 0);
-        c.quadraticCurveTo(-.23, -.45, tip, -1);
-        c.lineWidth = .027;
-        c.strokeStyle = "#fffbeb69";
-        c.stroke();
-        c.restore();
-      }
-    }
-    petals(11, 1, .38, -.27, 3.12);
-    petals(8, .76, .42, .14, 2.66);
-    oval(c, 0, -.09, .24, .114, "#cb7318");
-    for (let i = 0; i < 48; i++) {
-      const dx = (random() - .5) * .46, dy = -.1 - random() * .136;
-      oval(c, dx, dy, .011, .038, i % 3 ? "#ffe690" : "#fea82e");
-    }
-    glow(c, 0, -.17, .39, .26, "#ffdf638f");
-    c.scale(1, -.38);
-    petals(7, .82, .67, 0, 3);
-    c.restore();
-  }
-
-  water();
-  // Decouple the arrangement of leaves from the water's pixel count.
-  seed = 2549574194;
-  for (let i = 0; i < 4600; i++) {
-    const u = random(), v = random();
-    const sun = Math.abs(u - .41 - v * .22) < random() * .25;
-    const r = unit * (.7 + v) * random() ** 2;
-    oval(c, u * w, v * h, r * 18, r * .84, sun ? "#fffdd62c" : "#a6d9ca17");
-  }
-  // Frame the open water. On phones the composer sits at the bottom.
-  function cluster(u, v, scale, count, flower = 0, rose = false) {
-    const x = u * w, y = v * h, r = unit * scale;
-    for (let j = 0; j < 5; j++) {
-      ring(c, x, y, r * (1.6 + j * .44), "#cdffef42", random() * tau, random() * 3);
-    }
-    for (let j = 0; j < count; j++) {
-      const a = random() * tau, d = r * (.92 + random() * 2.65);
-      pad(x + Math.cos(a) * d, y + Math.sin(a) * d * .42, r * (.24 + random() * .69));
-    }
-    pad(x - r * .65, y + r * .1, r * .79);
-    pad(x + r * .74, y - r * .17, r);
-    if (flower) bloom(x, y, r * flower, rose);
-  }
-  cluster(.04, .11, 39, 14);
-  cluster(.19, .22, 30, 5, .7);
-  cluster(.89, .17, 46, 17, .66, true);
-  cluster(.73, .29, 54, 9, .92);
-  cluster(1, .59, 37, 5);
-  cluster(.96, .93, 80, 16);
-  cluster(.105, compact ? .53 : .63, 45, 12, .8);
-  cluster(.29, compact ? .65 : .74, 78, 14, .97, true);
-  cluster(.04, .96, 89, 9);
-  for (let i = 0; i < 220; i++) {
-    const x = random() * w, y = random() * h, r = random() ** 2 * unit;
-    glow(c, x, y, r * 9, r * 6, "#ffe2a12c");
-    oval(c, x, y, r * 2.2, r * 1.2, "#fff7cda6");
-  }
-
-  const glints = Array.from({ length: 42 }, () => ({
-    x: w * (.16 + random() * .68), y: h * random(),
-    start: random(), period: 4400 + random() * 4700,
-    size: (.4 + random() * .7) * unit,
+  // Keep the layout stable when the sidebar opens or the pixel grid changes.
+  seed = 753;
+  const islands = [
+    cluster(.025, .095, 10, 12), cluster(.17, .21, 7, 5, ivory),
+    cluster(.925, .16, 11, 10, rose), cluster(.73, .29, 13, 7, ivory),
+    cluster(1, .61, 9, 5), cluster(.95, .94, 16, 11),
+    cluster(.095, compact ? .52 : .62, 10, 9, ivory),
+    cluster(.29, compact ? .65 : .75, 17, 8, rose), cluster(.01, .97, 19, 10),
+  ];
+  const lights = Array.from({ length: Math.round(w * h / 215) }, () => ({
+    x: random() * w, y: random() * h, offset: random(), speed: .12 + random() * .24,
   }));
-  return function shimmer(g, time) {
-    for (const { x, y, start, period, size } of glints) {
-      const t = (time / period + start) % 1;
-      const p = Math.sin(t * Math.PI) ** 4;
-      if (p < .03) continue;
-      g.globalAlpha = p * .88;
-      glow(g, x, y, size * 15, size * 7, "#fff3af55");
-      oval(g, x, y, p * size * 5, size, "#fffedb");
+
+  function ripple(g, x, y, radius, t) {
+    g.globalAlpha = Math.sin(t * Math.PI) * .72;
+    const r = Math.round(radius * t);
+    for (let i = -r; i <= r; i++) {
+      const dy = Math.round(.32 * Math.sqrt(r * r - i * i));
+      if ((i + r) % 15 < 12) dot(g, x + i, y + dy, water[9]);
+      if ((i + r) % 19 > 5) dot(g, x + i, y - dy, water[7]);
     }
-    for (const [u, v, offset] of [[.44, .26, 0], [.74, .73, .5]]) {
-      const t = (time / 9700 + offset) % 1;
-      g.globalAlpha = Math.sin(t * Math.PI) ** 2 * .36;
-      ring(g, w * u, h * v, (12 + t * 88) * unit, "#cff8ed");
-      ring(g, w * u, h * v, (5 + t * 79) * unit, "#c8f4ecaa");
+    g.globalAlpha = 1;
+  }
+
+  return function animate(g, time) {
+    const s = time / 1000;
+    for (let y = 0; y < h; y++) {
+      const wave = Math.sin(y * .31 + s * 1.15) + Math.sin(y * .12 - s * .68);
+      g.drawImage(lake.canvas, 4 + Math.round(wave), y, w, 1, 0, y, w, 1);
+    }
+    for (const { x, y, speed, offset } of lights) {
+      const t = (s * speed + offset) % 1;
+      const p = Math.sin(Math.PI * t);
+      const gleam = Math.abs(x / w - .42 - .17 * y / h) < .18;
+      const length = Math.round(p * (gleam ? 6 : 3));
+      if (!length) continue;
+      const left = x - length / 2 + 4 * t;
+      g.globalAlpha = p * (gleam ? .54 : .25);
+      dot(g, left, y, water[10], length);
+      if (p > .93 && offset > .75) {
+        g.globalAlpha = 1;
+        dot(g, left + 1, y, "#fff2ba");
+        if (p > .99) {
+          dot(g, left, y, "#fff2ba", 3);
+          dot(g, left + 1, y - 1, "#fff2ba");
+          dot(g, left + 1, y + 1, "#fff2ba");
+        }
+      }
+    }
+    g.globalAlpha = 1;
+    // A second, smaller wave follows each drop.
+    for (const [u, v, period] of [[.46, .23, 4.7], [.72, .72, 5.2]]) {
+      const t = (s / period + v) % 1;
+      ripple(g, w * u, h * v, 30 * size, t);
+      if (t > .18) ripple(g, w * u, h * v, 24 * size, (t - .18) / .82);
+    }
+    for (const { x, y, r, image, petals, phase } of islands) {
+      const dx = Math.round(Math.sin(s * .82 + phase));
+      const dy = Math.round(Math.sin(s * 1.13 + phase) * .68);
+      if (petals) {
+        ripple(g, x, y, r * 2.85, (s / 5.8 + phase / tau) % 1);
+        // Reflect broken strips of the petals, rippling away from their roots.
+        for (let j = 0; j < r; j++) {
+          g.globalAlpha = .4 * (1 - j / r);
+          const drift = Math.round(Math.sin(j * .94 - s * 2.4) * (1 + j * .22));
+          g.drawImage(image, r * 2, Math.floor(r * 1.5) - j, r * 2, 1, x - r + dx + drift, y + dy + j + 3, r * 2, 1);
+        }
+        g.globalAlpha = 1;
+      }
+      g.drawImage(image, x - 3 * r + dx, y - Math.floor(r * 1.5) + dy);
+    }
+    // A few motes drift above the leaves on a slower clock than the water.
+    for (let i = 0; i < 12; i++) {
+      const a = s * .48 + i * 9.3;
+      const x = w * ((i * .618) % 1) + Math.sin(a) * 6;
+      const y = h * (.49 + .34 * Math.sin(i * 2.71)) + Math.sin(a * 1.63) * 4;
+      const light = (.5 + .5 * Math.cos(a * 2.7)) ** 2;
+      g.globalAlpha = light * .25;
+      dot(g, x - 1, y, "#ffdc72", 3);
+      dot(g, x, y - 1, "#ffdc72");
+      dot(g, x, y + 1, "#ffdc72");
+      g.globalAlpha = light;
+      dot(g, x, y, "#fff7ae");
     }
     g.globalAlpha = 1;
   };
