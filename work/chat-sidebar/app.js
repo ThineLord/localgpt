@@ -53,6 +53,13 @@ const optionDefaults = {
   seed: null,
   ...preferences,
 };
+// Draft comparison uses the stable page defaults. User choices for new chats
+// and the model pinned by the current draft have separate lifetimes.
+let preferredModel = optionDefaults.model,
+  draftModel = null,
+  catalogOnline = null,
+  catalogDefault = null,
+  modelRefresh = null;
 const $ = (id) => document.getElementById(id);
 let view = "chat",
   trashItems = [],
@@ -282,6 +289,19 @@ Object.assign(EN, {
   准备图片生成: "Preparing image generation",
   达到回答长度上限: "Response length limit reached",
   模型离线: "Models offline",
+  不可用: "unavailable",
+  暂无对话模型: "No chat models available",
+  "所选模型不可用，请刷新模型列表或选择其他模型。":
+    "The selected model is unavailable. Refresh the model list or choose another model.",
+  "原模型已不可用，已保留原回答。请点击「编辑后重发」并选择其他模型。":
+    "The original model is unavailable. Your answer was kept. Choose Edit & resend and select another model.",
+  "无法检查原模型，已保留原回答。请检查 LM Studio 后重试。":
+    "Could not check the original model. Your answer was kept. Check LM Studio and try again.",
+  "模型仅返回了思考过程，请增加回答长度或切换模型后重试。":
+    "The model returned only reasoning. Increase the response length or switch models and try again.",
+  "模型没有返回内容，请重试。": "The model returned no content. Try again.",
+  "请在 LocalGPT 工作区重试记忆操作。": "Retry the memory action in the LocalGPT workspace.",
+  "未找到所选对话模型，请刷新模型列表。": "Chat model not found. Refresh the model list.",
   "本地模型正在处理其他任务，请等当前任务完成。":
     "A local model is busy. Please wait.",
   "此对话正在生成内容，请先停止或等待完成。":
@@ -421,10 +441,7 @@ function applyLanguage(next, persist = true) {
   if (view === "trash") renderTrash(true);
   if (gallerySelection) renderGallerySelection();
   window.dispatchEvent(new Event("hanzlanguage"));
-  updateOptions();
-  if (modelCatalog.length)
-    $("modelStatus").textContent =
-      t("本地模型") + " · " + modelCountLabel(modelCatalog.length);
+  renderModels();
   if (persist) {
     try {
       localStorage.setItem("qwen-studio-language", language);
@@ -634,6 +651,7 @@ function showDraft(d) {
   $("size").value = n.size;
   $("quality").value = n.quality;
   setReference(n.reference, "参考图片", false);
+  draftModel = d?.model || null;
   showOptions(n);
   resizePrompt();
   updateSendButton();
@@ -844,6 +862,9 @@ async function saveDraft() {
   const id = current.id,
     snapshot = draft(),
     oldBase = baseDraft;
+  // From this save onwards the draft owns its verified model, just as it
+  // would after reopening. Later edits during the PATCH still take priority.
+  draftModel = snapshot.model || null;
   saving = (async () => {
     try {
       let fresh;
@@ -2150,7 +2171,9 @@ async function init() {
 function readOptions() {
   return {
     mode: $("mode").value,
-    model: $("chatModel").value || optionDefaults.model,
+    // Autosave may run while discovery is pending. Do not pin an unverified
+    // browser preference to a new draft, even if that draft gets an id first.
+    model: draftModel || (catalogOnline && $("chatModel").value) || undefined,
     thinking: $("thinking").value,
     temperature: Number($("temperature").value),
     max_tokens: Number($("maxTokens").value),
@@ -2168,9 +2191,33 @@ function showOptions(o) {
     ["seed", "seed"],
   ])
     $(id).value = o[key] ?? "";
-  if (![...$("chatModel").options].some((x) => x.value === o.model))
-    $("chatModel").add(new Option(o.model, o.model));
-  $("chatModel").value = o.model;
+  renderModels();
+}
+function renderModels() {
+  const select = $("chatModel");
+  const available = (key) => modelCatalog.some((m) => m.key === key);
+  let selected = draftModel || preferredModel;
+  if (catalogOnline && !draftModel && !available(selected))
+    selected = catalogDefault || "";
+  select.replaceChildren();
+  for (const m of modelCatalog) {
+    const size = Number.isFinite(m.size_bytes)
+      ? " · " + (m.size_bytes / 1024 ** 3).toFixed(1) + " GB" : "";
+    select.add(new Option((m.display_name || m.key) + size, m.key));
+  }
+  if (!available(selected)) {
+    const label = selected
+      ? selected + (catalogOnline ? " · " + t("不可用") : "")
+      : t("暂无对话模型");
+    const missing = new Option(label, selected);
+    missing.disabled = true;
+    select.add(missing);
+  }
+  select.value = selected;
+  if (catalogOnline !== null && !$("refreshModels").disabled)
+    $("modelStatus").textContent = catalogOnline
+      ? t("本地模型") + " · " + modelCountLabel(modelCatalog.length)
+      : t("模型离线");
   updateOptions();
 }
 function updateOptions() {
@@ -2191,50 +2238,31 @@ function updateOptions() {
         ? model?.display_name || $("chatModel").value
         : t("本地对话与生图");
 }
-async function loadModels() {
-  if ($("refreshModels").disabled) return;
+function loadModels() {
+  if (!modelRefresh)
+    modelRefresh = refreshModelCatalog().finally(() => { modelRefresh = null; });
+  return modelRefresh;
+}
+async function refreshModelCatalog() {
   $("refreshModels").disabled = true;
   $("modelStatus").textContent = t("刷新中…");
   try {
     const data = await request("/qwen-cn/models");
-    modelCatalog = data.models;
-    const selected = $("chatModel").value || optionDefaults.model;
-    $("modelStatus").textContent = data.online
-      ? t("本地模型") + " · " + modelCountLabel(modelCatalog.length)
-      : t("模型离线");
-    $("connectLM").hidden = data.online;
-    if (data.online) {
-      $("chatModel").replaceChildren();
-      for (const m of [...modelCatalog].sort((a, b) =>
-        a.key === "qwen3-8b"
-          ? -1
-          : b.key === "qwen3-8b"
-            ? 1
-            : a.size_bytes - b.size_bytes,
-      )) {
-        $("chatModel").add(
-          new Option(
-            (m.display_name || m.key) +
-              (Number.isFinite(m.size_bytes)
-                ? " · " + (m.size_bytes / 1024 ** 3).toFixed(1) + " GB"
-                : ""),
-            m.key,
-          ),
-        );
-      }
-      if (modelCatalog.some((m) => m.key === selected))
-        $("chatModel").value = selected;
-      else if (selected) {
-        $("chatModel").add(new Option(selected + " · unavailable", selected));
-        $("chatModel").value = selected;
-      }
-    }
-    updateOptions();
-  } catch (e) {
-    $("modelStatus").textContent = t("模型离线");
-    $("connectLM").hidden = false;
+    catalogOnline = !!data.online;
+    modelCatalog = catalogOnline ? data.models : [];
+    catalogDefault = modelCatalog.find(m => m.key === data.default)?.key
+      || modelCatalog.find(m => m.loaded_instances?.length)?.key || modelCatalog[0]?.key;
+    modelCatalog.sort((a, b) =>
+      Number(b.key === catalogDefault) - Number(a.key === catalogDefault)
+      || a.size_bytes - b.size_bytes);
+  } catch {
+    catalogOnline = false;
+    modelCatalog = [];
+    catalogDefault = null;
   } finally {
+    $("connectLM").hidden = catalogOnline;
     $("refreshModels").disabled = false;
+    renderModels();
   }
 }
 $("refreshModels").onclick = loadModels;
@@ -2259,9 +2287,10 @@ for (const id of [
   "seed",
 ])
   $(id).addEventListener("input", () => {
+    if (id === "chatModel") draftModel = preferredModel = $("chatModel").value;
     updateOptions();
     try {
-      localStorage.setItem("hanzagent-options", JSON.stringify(readOptions()));
+      localStorage.setItem("hanzagent-options", JSON.stringify({...readOptions(), model: preferredModel}));
     } catch {}
     scheduleSave();
   });
@@ -2356,6 +2385,11 @@ async function sendTurn(overrides) {
   submitting = true;
   updateSendButton();
   try {
+    if ((modelRefresh || !catalogOnline) && $("mode").value !== "image") {
+      const epoch = composerEpoch;
+      await loadModels();
+      if (epoch !== composerEpoch || input !== $("prompt").value) return;
+    }
     if (!current) dirty = true;
     if (!(await saveDraft())) return;
     if (view === 'project') {
@@ -2369,6 +2403,8 @@ async function sendTurn(overrides) {
       prompt: input,
       request_key: crypto.randomUUID(),
     };
+    if (!modelCatalog.some(m => m.key === payload.model))
+      payload.model_unavailable = true;
     const id = current.id;
     runStart = Date.now();
     setBusy(true);

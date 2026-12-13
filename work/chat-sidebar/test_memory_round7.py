@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from memory_commands import MemoryCommandProcessor
@@ -42,7 +43,7 @@ class Round7MemoryTests(unittest.TestCase):
 
     def test_migration_preserves_legacy_rows(self):
         path = Path(self.tmp.name) / "legacy.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             db.executescript(
                 """
                 CREATE TABLE user_memory(
@@ -55,13 +56,10 @@ class Round7MemoryTests(unittest.TestCase):
                 INSERT INTO memory_preferences VALUES('auto_capture','true');
                 """
             )
-        before = sqlite3.connect(path).execute(
-            "SELECT id,content,version FROM user_memory"
-        ).fetchall()
+            before = db.execute("SELECT id,content,version FROM user_memory").fetchall()
         mem = MemoryStore(path)
-        after = sqlite3.connect(path).execute(
-            "SELECT id,content,version FROM user_memory"
-        ).fetchall()
+        with closing(sqlite3.connect(path)) as db:
+            after = db.execute("SELECT id,content,version FROM user_memory").fetchall()
         self.assertEqual(before, after)
         self.assertTrue(mem.preferences()["auto_capture"])
 

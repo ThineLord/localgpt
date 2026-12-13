@@ -11,7 +11,7 @@ Follow the [home page setup](../README.md#try-it-locally). macOS/Linux with Pyth
 The real application is intended for an existing local installation. The macOS launcher and application-support paths are platform-specific; the portable demo is the simplest first run elsewhere.
 
 1. Install dependencies in the repository's `.venv` and build with `.venv/bin/python work/chat-sidebar/build.py`.
-2. Run LM Studio's local server on `127.0.0.1:1234`, with its `lms` executable available. The existing default text model is `qwen3-8b`.
+2. Run LM Studio's local server on `127.0.0.1:1234`, with its `lms` executable available. Install at least one chat model for text generation.
 3. Start your existing ComfyUI service on `127.0.0.1:8188` with the LocalGPT extension (legacy installation name `qwen-local-app`). The extension consists of `backend.py` installed as `__init__.py`, `storage.py`, `lm_chat.py`, `generation.py`, `generation_ownership.py`, `build_info.py`, `diagnostics.py` and built `index.html` from `work/chat-sidebar/`. Installing/updating this extension is a separate local maintenance task; the demo does not perform it.
 4. Run `.venv/bin/python work/chat-sidebar/launch.py`, or double-click `Start LocalGPT.command` on macOS. Open **http://127.0.0.1:8190/qwen-cn/**. The launcher detaches the UI process from its terminal and refuses to replace an occupied service. For foreground debugging, use `.venv/bin/python work/chat-sidebar/serve.py`.
 
@@ -20,6 +20,10 @@ ComfyUI must run once so the UI can discover the existing database and image pat
 Before using permanent deletion with an older extension, back up the store and update all writers together, including `storage.py`, `generation.py` and `backend.py`; restart ComfyUI only with an idle queue. Legacy deletion routes on 8188 are rejected after the lifecycle upgrade; use 8190 for lifecycle controls.
 
 ## Daily use
+
+After changing models in LM Studio, open the generation panel and choose **Refresh models**. New chats use your last available selection. If that model is missing, LocalGPT prefers `qwen3-8b`, then a loaded chat model, then the first available chat model. A saved draft keeps its own selection. If it says **unavailable**, choose a replacement in the mode menu beside Send. If the original model is missing or its availability cannot be checked, Regenerate keeps the existing answer. Use **Edit & resend** to choose another model.
+
+The answer and the model's reasoning appear separately, including when you stop generation. If the model produces only reasoning, increase **Response length** or switch models before resending. When Auto receives an invalid routing decision, it continues as a chat. You can still select Image directly.
 
 If another window deletes the open chat, this tab opens a remaining chat or an empty composer. A separate notice keeps any unsent text available to copy and links to the reference image when available. The notice survives reloading this tab until you dismiss the copy.
 

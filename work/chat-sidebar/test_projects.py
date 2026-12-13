@@ -1,6 +1,7 @@
 """Projects acceptance with disposable SQLite and captured local-model requests."""
 import io
 import asyncio
+from contextlib import closing
 import threading
 from unittest.mock import patch
 import json
@@ -89,7 +90,7 @@ class ProjectStoreTests(unittest.TestCase):
     def test_additive_schema_backup_and_reopen(self):
         backup = list((self.root / '.localgpt-backups').glob('*.sqlite3'))
         self.assertEqual(len(backup), 1)
-        with sqlite3.connect(backup[0]) as db:
+        with closing(sqlite3.connect(backup[0])) as db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='projects'").fetchone())
         reopened = ProjectStore(self.store)

@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -189,7 +190,7 @@ class ProjectStore:
                 backup_dir = store.path.parent / '.localgpt-backups'
                 backup_dir.mkdir(exist_ok=True)
                 target = backup_dir / ('before-projects-' + str(time.time_ns()) + '.sqlite3')
-                with sqlite3.connect(target) as copy:
+                with closing(sqlite3.connect(target)) as copy:
                     db.backup(copy)
                 target.chmod(0o600)
             db.executescript('''

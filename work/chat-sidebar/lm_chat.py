@@ -22,13 +22,14 @@ except ImportError:
 LOGGER = logging.getLogger(__name__)
 
 LM_URL = 'http://127.0.0.1:1234'
+PREFERRED_MODEL = 'qwen3-8b'
 LMS = Path.home()/'.lmstudio/bin/lms'
 CHAT_TASKS = {}
 
 
 def clean_options(data):
     mode = data.get('mode','auto')
-    model = data.get('model','qwen3-8b')
+    model = data.get('model',PREFERRED_MODEL)
     thinking = data.get('thinking','off')
     if mode not in ('auto','chat','image') or thinking not in ('off','on'):
         raise ValueError('Invalid mode')
@@ -48,14 +49,43 @@ async def lm_json(session,path,body=None):
     async with session.request('GET' if body is None else 'POST',LM_URL+path,json=body,timeout=aiohttp.ClientTimeout(total=180)) as response:
         data=await response.json()
         if response.status>=400:
-            error=data.get('error','LM Studio request failed')
-            raise ValueError(error if isinstance(error,str) else error.get('message',str(error)))
+            error = data.get('error') if isinstance(data, dict) else None
+            if isinstance(error, dict):
+                error = error.get('message')
+            raise ValueError(error if isinstance(error, str) else 'LM Studio request failed')
         return data
 
 
 async def models(session):
     data=await lm_json(session,'/api/v1/models')
-    return [m for m in data['models'] if m['type']=='llm' and 'image' not in (m.get('architecture') or '').lower() and 'image' not in m['key'].lower()]
+    if not isinstance(data, dict) or not isinstance(data.get('models'), list):
+        raise ValueError('Invalid LM Studio catalog')
+    available = []
+    for item in data['models']:
+        if not isinstance(item, dict) or item.get('type') != 'llm':
+            continue
+        key = item.get('key')
+        if not isinstance(key, str) or not key.strip() or len(key) > 250:
+            continue
+        if 'image' in key.lower() or 'image' in str(item.get('architecture')).lower():
+            continue
+        instances = item.get('loaded_instances')
+        loaded = [i for i in instances if isinstance(i, dict) and
+                  isinstance(i.get('id'), str) and i['id'].strip()] if isinstance(instances, list) else []
+        available.append({**item, 'loaded_instances': loaded})
+    return available
+
+
+def default_model(available):
+    if any(m['key'] == PREFERRED_MODEL for m in available):
+        return PREFERRED_MODEL
+    return next((m['key'] for m in available if m['loaded_instances']),
+                available[0]['key'] if available else None)
+
+
+async def chat_catalog():
+    async with aiohttp.ClientSession() as session:
+        return await asyncio.wait_for(models(session), 5)
 
 
 async def cli(*args):
@@ -80,11 +110,13 @@ async def release_owned(session,keep=None):
 
 async def load_model(session,key):
     available=await models(session)
+    if not key:
+        key = default_model(available)
     model=next((m for m in available if m['key']==key),None)
     if not model:
         raise ValueError('未找到所选对话模型，请刷新模型列表。')
     identifier='hanzagent-'+key
-    loaded=[i['id'] for i in model.get('loaded_instances') or [] if i.get('id')]
+    loaded=[i['id'] for i in model['loaded_instances']]
     if identifier in loaded or not loaded:
         await release_owned(session,keep=identifier)
     if identifier in loaded:
@@ -191,13 +223,41 @@ def history_messages(messages,system,max_tokens,reserve=0):
     return [{'role':'system','content':system}]+[item for pair in reversed(turns) for item in pair]
 
 
+def split_reply(content, reasoning='', *, streaming=False):
+    """Separate leading think blocks without consuming literal markup in the answer."""
+    text = content.lstrip()
+    thoughts = [reasoning] if reasoning else []
+    while text.startswith('<think>'):
+        block, closed, rest = text[len('<think>'):].partition('</think>')
+        if not closed:
+            # A closing tag can span several SSE events.
+            for length in range(len('</think>') - 1, 0, -1):
+                if block.endswith('</think>'[:length]):
+                    block = block[:-length]
+                    break
+        if block:
+            thoughts.append(block)
+        content = text = rest.lstrip()
+    if streaming and '<think>'.startswith(text):
+        content = ''
+    return {'answer':content, 'reasoning':'\n'.join(thoughts)}
+
+
 async def classify(session,identifier,prompt,previous,reference):
     system='Classify the latest user request. Return JSON {"action":"chat" or "image","use_previous_image":true or false}. Choose image only if the user asks you to actually generate/draw/edit a picture. Questions about drawing, prompts, code, charts in code, explanations and descriptions are chat. Reference images alone do not imply editing. If changing an existing image choose use_previous_image=true. If unclear choose chat. /no_think'
     context={'recent_turns':[{'user':m['prompt'][:600],'assistant':m.get('answer','')[-400:],'has_image':bool(m.get('image'))} for m in previous[-3:]],'attached_image':bool(reference),'request':prompt}
     data=await lm_json(session,'/v1/chat/completions',{'model':identifier,'messages':[{'role':'system','content':system},{'role':'user','content':json.dumps(context,ensure_ascii=False)+'/no_think'}],'temperature':0,'max_tokens':100,'response_format':{'type':'json_schema','json_schema':{'name':'intent','strict':True,'schema':{'type':'object','properties':{'action':{'type':'string','enum':['chat','image']},'use_previous_image':{'type':'boolean'}},'required':['action','use_previous_image'],'additionalProperties':False}}}})
-    content=data['choices'][0]['message']['content']
-    content=re.sub(r'<think>.*?</think>','',content,flags=re.S).strip()
-    decision=json.loads(content)
+    # Some models finish reasoning without producing a structured decision.
+    # Only a valid decision may route an ambiguous prompt to the image queue.
+    try:
+        content = data['choices'][0]['message']['content']
+        decision = json.loads(split_reply(content)['answer']) if isinstance(content, str) else None
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        decision = None
+    if (not isinstance(decision, dict) or set(decision) != {'action','use_previous_image'}
+            or decision.get('action') not in ('chat','image')
+            or not isinstance(decision.get('use_previous_image'), bool)):
+        return 'chat', False
     return decision['action'],decision['use_previous_image']
 
 
@@ -217,11 +277,30 @@ async def queue_image(core,session,message,settings,reference):
     core.STORE.update(mid,kind='image',model='qwen-image-2.1-UC-Q4_K_M',status='running',prompt_id=result['prompt_id'],reference_json=json.dumps(reference,ensure_ascii=False) if reference else None,phase='准备生成')
 
 
-async def run_turn(core,message,settings,owner=None):
-    mid=message['id'];answer='';reasoning=''
+def local_command_reply(message):
+    # The standalone ComfyUI extension does not install workspace memory modules.
+    outcome = message.get('memory') or {}
+    if not outcome.get('status'):
+        return None
     try:
         from memory_commands import command_reply
-        reply=command_reply(message.get('prompt') or '', message.get('memory') or {})
+    except ImportError as error:
+        raise ValueError('请在 LocalGPT 工作区重试记忆操作。') from error
+    return command_reply(message.get('prompt') or '', outcome)
+
+
+async def run_turn(core,message,settings,owner=None,*,previous_reply=None):
+    mid=message['id'];answer='';reasoning=''
+    def partial_reply():
+        # Discovery is a snapshot. A model may disappear between the retry
+        # check and loading it. Keep the old reply until new output arrives.
+        if previous_reply and not answer and not reasoning:
+            return dict(kind='chat', answer=previous_reply['answer'], reasoning=previous_reply['reasoning'],
+                        memory_json=json.dumps(previous_reply.get('memory') or {}, ensure_ascii=False))
+        return split_reply(answer,reasoning,streaming=True)
+
+    try:
+        reply=local_command_reply(message)
         if reply:
             # The send path already applied the command once. Do not call the model or mutate again.
             core.STORE.update(mid,kind='chat',status='completed',answer=reply,phase='已完成',finished=time.time(),seconds=max(0,time.time()-message['attempt_started']))
@@ -249,16 +328,17 @@ async def run_turn(core,message,settings,owner=None):
                     if queue['queue_running'] or queue['queue_pending']:raise core.Conflict('ComfyUI 正在执行其他任务，请等当前任务完成。')
                     await core.comfy(session,'/free',{'unload_models':True,'free_memory':True})
                 core.STORE.update(mid,phase='加载对话模型')
-                identifier,model=await load_model(session,settings['model'])
+                identifier,model=await load_model(session,settings.get('model') or message.get('model'))
                 if intent is None:
                     core.STORE.update(mid,phase='理解你的请求')
                     intent,use_previous=await classify(session,identifier,message['prompt'],previous,reference)
             if intent=='image':
+                previous_reply = None
                 if not reference and use_previous:reference=last_image
                 await queue_image(core,session,message,settings,reference)
                 return
-            core.STORE.update(mid,kind='chat',status='running',phase='正在思考' if settings['thinking']=='on' else '正在回答')
-            if reference and not model.get('capabilities',{}).get('vision'):
+            core.STORE.update(mid,kind='chat',model=model['key'],status='running',phase='正在思考' if settings['thinking']=='on' else '正在回答')
+            if reference and not (model.get('capabilities') or {}).get('vision'):
                 raise ValueError('当前对话模型不支持看图。可选择「生图」编辑参考图，或移除参考图后继续聊天。')
             memory=getattr(core,'MEMORY',None)
             projects=getattr(core,'PROJECTS',None)
@@ -311,22 +391,22 @@ async def run_turn(core,message,settings,owner=None):
                     event=json.loads(data)
                     if event.get('error'):raise ValueError(str(event['error']))
                     if not event.get('choices'):continue
-                    choice=event['choices'][0];delta=choice.get('delta',{})
+                    choice=event['choices'][0];delta=choice.get('delta') or {}
                     answer+=delta.get('content') or ''
                     reasoning+=delta.get('reasoning_content') or delta.get('reasoning') or ''
                     finish=choice.get('finish_reason') or finish
                     if time.monotonic()-last_save>.18:
-                        core.STORE.update(mid,answer=answer,reasoning=reasoning)
+                        core.STORE.update(mid,**split_reply(answer,reasoning,streaming=True))
                         last_save=time.monotonic()
             if not complete and finish is None:raise ValueError('回答连接提前结束，已保留收到的内容，请重试。')
-            if '<think>' in answer:
-                blocks=re.findall(r'<think>(.*?)</think>',answer,flags=re.S)
-                reasoning+='\n'.join(blocks)
-                answer=re.sub(r'<think>.*?</think>','',answer,flags=re.S).strip()
-            if not answer.strip() and not reasoning.strip():raise ValueError('模型没有返回内容，请重试。')
+            result = split_reply(answer, reasoning, streaming=finish == 'length')
+            if not result['answer'].strip():
+                if result['reasoning'].strip():
+                    raise ValueError('模型仅返回了思考过程，请增加回答长度或切换模型后重试。')
+                raise ValueError('模型没有返回内容，请重试。')
         # Publish completion only after the async HTTP session has released its resources.
         # No await separates terminal persistence from ownership release in finally.
-        core.STORE.update(mid,status='completed',answer=answer,reasoning=reasoning,finished=time.time(),seconds=time.time()-message['attempt_started'],phase='达到回答长度上限' if finish=='length' else '已完成')
+        core.STORE.update(mid,status='completed',**result,finished=time.time(),seconds=time.time()-message['attempt_started'],phase='达到回答长度上限' if finish=='length' else '已完成')
     except asyncio.CancelledError:
         # A successful queue submission belongs to the image monitor, not the cancelled chat task.
         current=core.STORE.message(mid)
@@ -335,13 +415,13 @@ async def run_turn(core,message,settings,owner=None):
             if current['prompt_id']:
                 async with aiohttp.ClientSession() as session:
                     await core.comfy(session,'/interrupt',{'prompt_id':current['prompt_id']})
-        else:core.STORE.update(mid,status='stopped',answer=answer,reasoning=reasoning,phase='已停止',finished=time.time())
+        else:core.STORE.update(mid,status='stopped',**partial_reply(),phase='已停止',finished=time.time())
         raise
     except (aiohttp.ClientError,asyncio.TimeoutError) as error:
         if core.STORE.message(mid)['kind']=='image':return
-        core.STORE.update(mid,status='failed',error='本地模型连接中断，请检查 LM Studio 服务后重试。',answer=answer,reasoning=reasoning,finished=time.time())
+        core.STORE.update(mid,status='failed',error='本地模型连接中断，请检查 LM Studio 服务后重试。',**partial_reply(),finished=time.time())
     except Exception as error:
-        core.STORE.update(mid,status='failed',error=str(error),answer=answer,reasoning=reasoning,finished=time.time())
+        core.STORE.update(mid,status='failed',error=str(error),**partial_reply(),finished=time.time())
 
     finally:
         if owner is not None:
@@ -369,9 +449,8 @@ def install(core):
     @routes.get('/qwen-cn/models')
     async def model_list(request):
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-                available=await asyncio.wait_for(models(session),5)
-            return core.reply({'online':True,'models':available,'default':'qwen3-8b'})
+            available = await getattr(core, 'chat_catalog', chat_catalog)()
+            return core.reply({'online':True,'models':available,'default':default_model(available)})
         except (aiohttp.ClientError,asyncio.TimeoutError,ValueError) as error:
             return core.reply({'online':False,'models':[],'error':'LM Studio 未连接，请点击连接。'})
 
@@ -389,34 +468,53 @@ def install(core):
         core.mutate(request)
         try:
             body=await request.json();settings={**core.clean_draft(body),**clean_options(body)}
+            # Resolve implicit choices only during inference. Replays compare the request
+            # as sent, even when the catalog changes or goes offline in the meantime.
+            if 'model' not in body:
+                settings.pop('model')
             prompt=settings['prompt'].strip();key=body.get('request_key','');chat_id=request.match_info['chat_id']
             if not prompt or not isinstance(key,str) or not 8<=len(key)<=100:raise ValueError('Missing prompt or request key')
+            def matches(prior):
+                previous = prior['settings']
+                # Earlier clients had the fixed default inserted on omitted-model sends.
+                if 'model' not in body and previous.get('model') == PREFERRED_MODEL:
+                    previous = {k:v for k,v in previous.items() if k != 'model'}
+                return prior['chat_id'] == chat_id and prior['prompt'] == prompt and previous == settings
             async with core.SUBMIT_LOCK:
                 prior=core.STORE.by_request(key)
                 if prior:
-                    if prior['chat_id']!=chat_id or prior['prompt']!=prompt or prior['settings']!=settings:raise core.Conflict('重复的请求标识。')
+                    if not matches(prior):raise core.Conflict('重复的请求标识。')
                     return core.reply(prior)
                 if core.STORE.chat(chat_id)['deleted_at'] is not None:return core.reply({'error':'对话已删除，请先在回收站恢复。'},410)
                 memory=getattr(core,'MEMORY',None)
                 projects=getattr(core,'PROJECTS',None)
                 if projects:
                     memory=projects.memory_for_chat(chat_id, memory)
+                # Preserve the draft when the picker already knows the model is gone.
+                # Direct image requests and local memory commands still work without it.
+                if body.get('model_unavailable') is True:
+                    local_command = False
+                    if memory:
+                        from memory_commands import is_explicit_command
+                        local_command = is_explicit_command(prompt)
+                    if not local_command and direct_intent(prompt,settings['mode'],bool(settings['reference'])) != 'image':
+                        raise core.Conflict('所选模型不可用，请刷新模型列表或选择其他模型。')
                 owner=GenerationLock(core.STORE.path)
                 transferred=False
                 try:
                     if not owner.acquire():
                         # A competing process may have just committed this same request.
                         prior=core.STORE.by_request(key)
-                        if prior and prior['chat_id']==chat_id and prior['prompt']==prompt and prior['settings']==settings:
+                        if prior and matches(prior):
                             return core.reply(prior)
                         raise core.Conflict('本地模型正在处理其他任务，请等当前任务完成。')
                     recovery=core.STORE.reconcile_generation(owner)
                     if not recovery['generation_recovery_ready']:
                         raise core.Conflict('Generation ownership_unknown：旧任务所有权未知，需要协调升级；未自动恢复。')
                     width,height=map(int,settings['size'].split(','))
-                    message,created=core.STORE.reserve(chat_id,prompt,settings['reference'],width,height,int(settings['quality']),'qwen-chat-'+secrets.token_hex(16),key,kind='routing',model=settings['model'],settings=settings,owner=owner)
+                    message,created=core.STORE.reserve(chat_id,prompt,settings['reference'],width,height,int(settings['quality']),'qwen-chat-'+secrets.token_hex(16),key,kind='routing',model=settings.get('model',''),settings=settings,owner=owner)
                     if not created:
-                        if message['chat_id']!=chat_id or message['prompt']!=prompt or message['settings']!=settings:
+                        if not matches(message):
                             raise core.Conflict('重复的请求标识。')
                         return core.reply(message)
                     if memory:
@@ -463,10 +561,25 @@ def install(core):
                     recovery=core.STORE.reconcile_generation(owner)
                     if not recovery['generation_recovery_ready']:
                         raise core.Conflict('Generation ownership_unknown：旧任务所有权未知，需要协调升级；未自动恢复。')
+                    prior = core.STORE.message(mid)
+                    if prior.get('regenerate_key') == key:
+                        return core.reply(prior)
+                    # restart_answer clears the old text. Check its model first, keeping
+                    # local memory confirmations independent of LM Studio.
+                    if (prior['kind'] == 'chat' and (prior['answer'] or prior['reasoning'])
+                            and not local_command_reply(prior)):
+                        try:
+                            available = await getattr(core, 'chat_catalog', chat_catalog)()
+                        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                            return core.reply({'error':'无法检查原模型，已保留原回答。请检查 LM Studio 后重试。'},503)
+                        original = prior['settings'].get('model') or prior['model']
+                        if not any(m['key'] == original for m in available):
+                            raise core.Conflict('原模型已不可用，已保留原回答。请点击「编辑后重发」并选择其他模型。')
                     message,created=core.STORE.restart_answer(mid,key,owner)
                     if not created:return core.reply(message)
                     settings=message.get('settings') or {}
-                    turn=run_turn(core,message,settings,owner)
+                    previous = prior if prior['answer'] or prior['reasoning'] else None
+                    turn=run_turn(core,message,settings,owner,previous_reply=previous)
                     try:
                         task=asyncio.create_task(turn)
                     except BaseException:
