@@ -190,7 +190,7 @@ def _about_correction(text):
     return None
 
 
-def _explicit_command(text):
+def is_explicit_command(text):
     raw = (text or "").strip()
     if not raw or _is_question(raw):
         return False
@@ -225,7 +225,7 @@ _COMMAND_REPLY = {
 
 def command_reply(prompt, outcome):
     """Fixed confirmation for an explicit command. None means the turn still needs the model."""
-    if not _explicit_command(prompt or ""):
+    if not is_explicit_command(prompt or ""):
         return None
     status = (outcome or {}).get("status")
     if status not in _COMMAND_REPLY["zh"]:
@@ -346,7 +346,7 @@ class MemoryCommandProcessor:
         if not raw or _is_question(raw):
             return result
 
-        explicit_intent = _explicit_command(raw)
+        explicit_intent = is_explicit_command(raw)
 
         if not preferences.get("enabled"):
             if explicit_intent:

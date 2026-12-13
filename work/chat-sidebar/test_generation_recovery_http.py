@@ -6,6 +6,7 @@ crash-recovery assertions must fail there, rather than counting the bug as PASS.
 APP03_RECEIPTS optionally retains metadata-only fixture receipts (no real data).
 """
 import asyncio
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -118,7 +119,7 @@ class RuntimeWorker:
     def sql(self, query, params=()):
         database = self.root / "synthetic.sqlite3"
         self.case.assertTrue(database.is_file())
-        with sqlite3.connect(database, timeout=2) as db:
+        with closing(sqlite3.connect(database, timeout=2)) as db, db:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute(query, params)]
 
@@ -178,7 +179,7 @@ class GenerationRecoveryHTTPTests(unittest.IsolatedAsyncioTestCase):
                         "mock_paths": [path for path, _ in self.calls]}
             receipts["databases"] = []
             for root in {w.root for w in self.workers}:
-                with sqlite3.connect(root / "synthetic.sqlite3") as db:
+                with closing(sqlite3.connect(root / "synthetic.sqlite3")) as db:
                     self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
                     self.assertEqual(db.execute("PRAGMA quick_check").fetchall(), [("ok",)])
                     self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

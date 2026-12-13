@@ -96,6 +96,13 @@
     modelTrigger.title=mode.value==='image'?$('modeHint').textContent:model.options[model.selectedIndex]?.textContent||'';
     modelTrigger.disabled=mode.disabled;
     if(modelTrigger.disabled)modelMenu.close(false);
+    else if(modelMenu.open){
+      const active=document.activeElement?.dataset;
+      modelMenu.render();
+      modelMenu.place();
+      const items=modelMenu.items();
+      focus(items.find(item=>item.dataset.kind===active?.kind&&item.dataset.value===active?.value)||items[0]);
+    }
   }
   for(const select of [mode,model]){
     select.tabIndex=-1;select.addEventListener('change',syncModel);

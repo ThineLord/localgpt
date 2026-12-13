@@ -69,8 +69,6 @@ def create_demo():
     write_png(root/'output'/'fixture.png')
     @web.middleware
     async def fixture(request, handler):
-        if request.path == '/qwen-cn/models':
-            return web.json_response({'online':True,'default':'qwen3-8b','models':[{'key':'qwen3-8b','display_name':'Qwen3 8B · Demo','type':'llm','loaded_instances':[]}]})
         if request.path == '/qwen-cn/health':
             return web.json_response({**build_identity(),'ready':True,'database_ready':True,'database':'Temporary demo database','demo':True}, headers={'X-LocalGPT-Fixture':os.environ.get('LOCALGPT_FIXTURE_TOKEN','')})
         if request.path == '/qwen-cn/diagnostics':
@@ -103,6 +101,9 @@ def create_demo():
                 owner.close()
     lm_chat.run_turn = run
     core=install(app,'http://127.0.0.1:1',root/'demo.sqlite3',root/'input',root/'output')
+    async def demo_catalog():
+        return [{'key':'qwen3-8b','display_name':'Qwen3 8B · Demo','type':'llm','loaded_instances':[]}]
+    core.chat_catalog = demo_catalog
     old=core.STORE.create('布局与排版示例')
     msg,_=core.STORE.reserve(old['id'],'如何让本地创作更简单？',None,512,512,15,'demo-client','demo-example-key',kind='chat',model='qwen3-8b')
     core.STORE.update(msg['id'],answer=ANSWER,status='completed',finished=time.time())

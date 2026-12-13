@@ -6,6 +6,7 @@ import json
 import shutil
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -76,10 +77,11 @@ def serve_managed_image(request, input_root, output_root, *, download=False):
 def backup_before_migration(database):
     path=Path(database)
     if path.exists():
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             if not db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='user_memory'").fetchone():
                 backups=Path(__file__).parent.parent/'liquid-memory'/'backups';backups.mkdir(parents=True,exist_ok=True)
-                with sqlite3.connect(backups/f'before-memory-{time.time_ns()}.sqlite3') as copy:db.backup(copy)
+                with closing(sqlite3.connect(backups/f'before-memory-{time.time_ns()}.sqlite3')) as copy:
+                    db.backup(copy)
 
 
 def install(app, backend, database, input_root, output_root):

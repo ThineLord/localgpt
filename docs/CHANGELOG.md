@@ -4,6 +4,12 @@ Released versions follow [the version policy](versioning.md). `VERSION.txt` is t
 
 ## [Unreleased]
 
+### Fixed
+
+- New chats follow the selected model immediately and use an available default when the previous preference disappears. Saved drafts flag unavailable models and keep unsent text. Regenerate checks the original model before clearing an existing answer.
+- Streaming separates leading reasoning from answer text through cancellation and truncation, preserves literal examples and accepts an empty final delta. Reasoning alone now prompts a retry. Invalid Auto decisions fall back to chat.
+- Standalone extension chats can run without the workspace memory module. SQLite backup and test connections close promptly.
+
 ## [0.3.1] - 2026-11-26
 
 ### Fixed

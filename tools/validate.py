@@ -26,6 +26,7 @@ CASES = {
     'gallery': 'gallery', 'memory-api': 'demo', 'memory-ui': 'demo',
     'sidebar': 'gallery', 'release-flows': 'demo', 'projects': 'projects',
     'project-refresh': 'projects', 'upload-ownership': 'projects', 'wallpaper': 'demo', 'inline-code': 'demo',
+    'model-selection': 'demo',
 }
 STANDALONE = {'memory-api', 'memory-ui', 'sidebar'}
 
