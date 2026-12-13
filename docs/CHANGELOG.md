@@ -4,6 +4,10 @@ Released versions follow [the version policy](versioning.md). `VERSION.txt` is t
 
 ## [Unreleased]
 
+### Changed
+
+- Water Lilies now frames the composer with layered flowers, ripples and reflected light. The pond follows the light or dark theme and fades behind conversations. Existing wallpaper and motion preferences are preserved.
+
 ## [0.3.2] - 2026-12-13
 
 ### Fixed

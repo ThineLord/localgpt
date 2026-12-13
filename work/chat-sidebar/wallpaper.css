@@ -105,11 +105,11 @@ html[data-wallpaper="lilies"] :is(.collection-heading, .empty-collection, .empty
 
 .wallpaper-swatch-lilies {
   background:
-    radial-gradient(circle at 35% 48%, #f4c2d0 0 5px, transparent 6px),
-    radial-gradient(circle at 62% 42%, #fff 0 4px, #e7a0b4 5px 8px, transparent 9px),
-    radial-gradient(ellipse at 40% 58%, #2f7a45 0 14px, transparent 15px),
-    radial-gradient(ellipse at 68% 62%, #3e8f55 0 12px, transparent 13px),
-    linear-gradient(#1c4a48, #6eae96);
+    radial-gradient(ellipse at 29% 70%, #ffc0c9 0 4px, transparent 6px),
+    radial-gradient(ellipse at 73% 26%, #ffedda 0 3px, transparent 4px),
+    radial-gradient(ellipse at 24% 77%, #487864 0 12px, transparent 13px),
+    radial-gradient(ellipse at 82% 32%, #779774 0 10px, transparent 11px),
+    linear-gradient(105deg, #0a3540, #8cb8bd 46%, #28515d 80%, #092637);
 }
 
 .wallpaper-motion {
@@ -132,3 +132,24 @@ html[data-theme="dark"][data-wallpaper="graphite"] #wallpaperField { opacity: .1
 
 html:is([data-wallpaper="starry"], [data-wallpaper="lilies"]) #wallpaperField { opacity: .48; }
 html[data-theme="dark"]:is([data-wallpaper="starry"], [data-wallpaper="lilies"]) #wallpaperField { opacity: .64; }
+
+/* Keep the flowers in the visible pane, including with history pinned. */
+html[data-wallpaper="lilies"] #wallpaperField {
+  left: var(--main-inset);
+  width: calc(100% - var(--main-inset));
+  image-rendering: auto;
+  clip-path: var(--main-clip);
+}
+html[data-wallpaper="lilies"] body:has(#chatScroll:not([hidden]) > #intro:not([hidden])) #wallpaperField {
+  opacity: 1;
+}
+html[data-wallpaper="lilies"] .composer-card {
+  box-shadow: 0 1px 3px #04212b12, 0 8px 28px #061c322b, inset 0 1px #ffffff1f;
+}
+
+html[data-wallpaper="lilies"] :is(.save-state, .app-status, .status):not(:empty) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--canvas) 94%, transparent);
+  border-radius: 6px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas) 94%, transparent);
+}

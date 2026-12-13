@@ -1,4 +1,4 @@
-/* Programmatic micro-cube wallpaper. No image or font fetches. */
+/* Procedural wallpapers. No image or font fetches. */
 (() => {
   "use strict";
   const KEY = "qwen-studio-wallpaper";
@@ -128,47 +128,9 @@
     }
     return clampRgb(color);
   }
-  function lilies(u, v) {
-    const rip = Math.sin(v * 48 + Math.sin(u * 10) * 1.4);
-    const rip2 = Math.sin(u * 16 + v * 5);
-    let color = mix([28, 78, 74], [64, 122, 104], 0.5 + 0.5 * rip);
-    color = mix(color, [168, 196, 176], Math.max(0, rip2) * 0.22);
-    if (v < 0.22 && (u < 0.2 || u > 0.82)) {
-      const edge = u < 0.5 ? u : 1 - u;
-      if (edge < 0.16 && Math.abs(Math.sin(u * 40 + v * 8)) > 0.2) color = mix(color, [16, 48, 32], 0.75 * (1 - v / 0.22));
-    }
-    for (const [px, py, rx, ry] of [
-      [0.32, 0.42, 0.11, 0.045], [0.48, 0.5, 0.13, 0.05], [0.62, 0.4, 0.1, 0.04],
-      [0.4, 0.62, 0.12, 0.046], [0.7, 0.6, 0.09, 0.038], [0.22, 0.58, 0.08, 0.034], [0.55, 0.72, 0.1, 0.04],
-    ]) {
-      const ellipse = ((u - px) / rx) ** 2 + ((v - py) / ry) ** 2;
-      if (ellipse < 1) {
-        color = mix(ellipse > 0.72 ? [18, 70, 40] : [36, 110, 62], [120, 168, 90], ellipse < 0.45 ? 0.55 : 0.2);
-        if (Math.abs(Math.atan2(v - py, u - px) - 0.8) < 0.25 && ellipse > 0.2) color = mix(color, [64, 122, 104], 0.7);
-      }
-    }
-    for (const [fx, fy] of [[0.34, 0.4], [0.5, 0.48], [0.63, 0.38], [0.42, 0.6], [0.24, 0.55], [0.58, 0.7]]) {
-      for (let petal = 0; petal < 6; petal++) {
-        const angle = petal / 6 * Math.PI * 2 + fx;
-        const dx = u - (fx + Math.cos(angle) * 0.02);
-        const dy = v - (fy + Math.sin(angle) * 0.012);
-        if (dx * dx / 0.00035 + dy * dy / 0.00018 < 1) color = mix(color, petal % 2 ? [214, 132, 154] : [244, 236, 228], 0.9);
-      }
-      if ((u - fx) ** 2 / 0.00012 + (v - fy) ** 2 / 0.00006 < 1) color = [232, 186, 84];
-      const reflection = v - (fy + 0.08);
-      if (reflection > 0 && reflection < 0.12 && Math.abs(u - fx) < 0.03) {
-        color = mix(color, [214, 132, 154], 0.35 * (1 - reflection / 0.12) * (1 - Math.abs(u - fx) / 0.03));
-      }
-    }
-    const reflectionStroke = Math.sin(185 * v + 2 * Math.sin(18 * u) + 0.8 * Math.sin(47 * u));
-    const fleck = Math.max(0, reflectionStroke) ** 5 * (0.5 + 0.5 * Math.sin(63 * u + 20 * v));
-    color = mix(color, [185, 185, 199], fleck * 0.42);
-    return clampRgb(color);
-  }
   function sample(name, u, v, col, row) {
     if (name === "graphite") return graphite(u, v, col, row);
     if (name === "starry") return starry(u, v);
-    if (name === "lilies") return lilies(u, v);
     return [0, 0, 0];
   }
   function stamp(data, width, height, x, y, rgb, { cell, relief }) {
@@ -236,6 +198,7 @@
   function paintFrame() {
     if (!ctx || !scene) return;
     paintSettled();
+    if (scene.shimmer) return scene.shimmer(ctx, elapsed);
     const { base, cols, rows, box } = scene;
     const cell = box.cell;
     // Small groups rise in sequence. Copy the already shaded faces from the
@@ -276,8 +239,13 @@
       publish();
       return;
     }
+    // The pond has a slow cadence, even on high refresh rate displays.
+    if (scene?.shimmer && last && now - last < 40) {
+      raf = requestAnimationFrame(loop);
+      return;
+    }
     if (!last) last = now;
-    const delta = Math.min(34, now - last);
+    const delta = Math.min(scene?.shimmer ? 100 : 34, now - last);
     last = now;
     elapsed += delta;
     raf = requestAnimationFrame(loop);
@@ -290,13 +258,17 @@
     last = 0;
     raf = requestAnimationFrame(loop);
   }
-  function buildScene(width, height, name) {
-    const box = metrics(cellSize(width, height));
-    const cols = Math.ceil(width / box.cell);
-    const rows = Math.ceil(height / box.cell);
+  function buildScene(width, height, name, dark, compact) {
     const base = document.createElement("canvas");
     base.width = width;
     base.height = height;
+    if (name === "lilies") {
+      const shimmer = paintWaterLilies(base, dark, compact);
+      return { base, style: name, dark, compact, shimmer };
+    }
+    const box = metrics(cellSize(width, height));
+    const cols = Math.ceil(width / box.cell);
+    const rows = Math.ceil(height / box.cell);
     const baseCtx = base.getContext("2d", { alpha: false });
     const image = baseCtx.createImageData(width, height);
     const data = image.data;
@@ -309,7 +281,7 @@
       }
     }
     baseCtx.putImageData(image, 0, 0);
-    return { base, cols, rows, box, style: name };
+    return { base, cols, rows, box, style: name, dark, compact };
   }
   function ensureField() {
     if (field && field.isConnected) return field;
@@ -317,11 +289,13 @@
     field.id = "wallpaperField";
     field.setAttribute("aria-hidden", "true");
     document.body.prepend(field);
+    sizeObserver.observe(field);
     ctx = field.getContext("2d", { alpha: false });
     return field;
   }
   function clearField() {
     halt(false);
+    sizeObserver.disconnect();
     field?.remove();
     field = null;
     ctx = null;
@@ -332,13 +306,19 @@
   function rebuild() {
     if (style === "off") return;
     ensureField();
-    const width = field.clientWidth || window.innerWidth;
-    const height = field.clientHeight || window.innerHeight;
+    const w = field.clientWidth, h = field.clientHeight;
+    const pond = style === "lilies";
+    const dark = pond && document.documentElement.dataset.theme === "dark";
+    const compact = pond && matchMedia("(max-width: 760px)").matches;
+    // Cap the two canvas buffers on high-density screens.
+    const scale = pond ? Math.min(devicePixelRatio, 2, Math.sqrt(2400000 / (w * h))) : 1;
+    const width = Math.round(w * scale), height = Math.round(h * scale);
     if (width < 2 || height < 2) return;
-    if (field.width !== width || field.height !== height || !scene || scene.style !== style) {
+    if (field.width !== width || field.height !== height || !scene || scene.style !== style ||
+        scene.dark !== dark || scene.compact !== compact) {
       field.width = width;
       field.height = height;
-      scene = buildScene(width, height, style);
+      scene = buildScene(width, height, style, dark, compact);
     }
     const mode = motionMode();
     if (mode === "running") {
@@ -386,10 +366,16 @@
   });
   addEventListener("hanzlanguage", syncMotion);
   let resizeTimer = 0;
-  addEventListener("resize", () => {
+  function scheduleRebuild() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(rebuild, 80);
-  }, { passive: true });
+  }
+  addEventListener("resize", scheduleRebuild, { passive: true });
+  const sizeObserver = new ResizeObserver(scheduleRebuild);
+  const themeObserver = new MutationObserver(() => {
+    if (style === "lilies") rebuild();
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   addEventListener("storage", (event) => {
     if (event.key === KEY || event.key === null) applyStyle(event.key === null ? readStyle() : event.newValue, false);
     if (event.key === PAUSE_KEY || event.key === null) {
